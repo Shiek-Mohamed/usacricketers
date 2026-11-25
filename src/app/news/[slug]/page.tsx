@@ -2,6 +2,7 @@ import { notFound } from "next/navigation"
 import type { Metadata } from "next"
 import { db } from "@/lib/db"
 import { serializeArticle } from "@/lib/serialize"
+import { effectiveTitle, effectiveDescription, effectiveImage, buildSeoSettings, SEO_SETTING_KEYS } from "@/lib/seo"
 import type { Prisma } from "@prisma/client"
 import type { Article } from "@/lib/types"
 import { ArticlePageContent } from "./ArticlePageContent"
@@ -72,11 +73,8 @@ async function fetchArticleBySlug(slug: string) {
 
 // Build absolute OG image URL: prefer the article's own image, fall back to
 // the dynamic /api/og-image generator.
-function ogImageUrl(article: Article, slug: string): string | undefined {
-  if (article.imageUrl) return article.imageUrl
-  const base = process.env.NEXT_PUBLIC_BASE_URL || ""
-  return base ? `${base}/api/og-image?article=${article.id}` : undefined
-}
+// (Removed — superseded by effectiveImage() in lib/seo.ts which honors the
+// per-article ogImageUrl override.)
 
 export async function generateMetadata({
   params,
@@ -90,32 +88,52 @@ export async function generateMetadata({
   }
   const serialized = serializeArticle(article)
 
+  // Effective values honor per-article SEO overrides.
+  const title = effectiveTitle(serialized)
+  const description = effectiveDescription(serialized)
+  const image = effectiveImage(serialized)
+  const focusKeyword = serialized.focusKeyword || undefined
+
+  // Robots directives — when noindex, omit canonical so search engines don't
+  // waste crawl budget on a page they shouldn't index anyway.
+  const robots: Metadata["robots"] = {
+    index: serialized.robotsIndex,
+    follow: serialized.robotsFollow,
+    googleBot: {
+      index: serialized.robotsIndex,
+      follow: serialized.robotsFollow,
+    },
+  }
+
   return {
-    title: `${serialized.title} — USACricketers`,
-    description: serialized.excerpt,
-    keywords: serialized.tags
-      ? serialized.tags
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean)
-      : undefined,
+    title: `${title} — USACricketers`,
+    description,
+    keywords: [
+      ...(serialized.tags
+        ? serialized.tags.split(",").map((t) => t.trim()).filter(Boolean)
+        : []),
+      ...(focusKeyword ? [focusKeyword] : []),
+    ],
     openGraph: {
-      title: serialized.title,
-      description: serialized.excerpt,
-      images: ogImageUrl(serialized, slug) ? [ogImageUrl(serialized, slug)!] : [],
+      title,
+      description,
+      images: image ? [{ url: image }] : [],
       type: "article",
       publishedTime: serialized.publishedAt,
       modifiedTime: serialized.updatedAt,
       authors: [serialized.author],
       url: `/news/${slug}`,
     },
-    alternates: { canonical: `/news/${slug}` },
-    twitter: {
-      card: serialized.imageUrl ? "summary_large_image" : "summary",
-      title: serialized.title,
-      description: serialized.excerpt,
-      images: serialized.imageUrl ? [serialized.imageUrl] : [],
+    alternates: {
+      canonical: serialized.canonicalUrl || `/news/${slug}`,
     },
+    twitter: {
+      card: image ? "summary_large_image" : "summary",
+      title,
+      description,
+      images: image ? [image] : [],
+    },
+    robots,
   }
 }
 
@@ -176,29 +194,69 @@ export default async function ArticlePage({
 
   const related: Article[] = relatedRows.map((r) => serializeArticle(r))
 
+  // Effective SEO values for the structured data — honor per-article overrides.
+  const effTitle = effectiveTitle(serialized)
+  const effDesc = effectiveDescription(serialized)
+  const effImage = effectiveImage(serialized)
+
+  // Load global SEO settings for the organization name/logo (so the JSON-LD
+  // publisher field reflects what the editor set in SEO Studio → Settings).
+  let orgName = "USACricketers"
+  let orgLogo = "/logo.svg"
+  try {
+    const settingRows = await db.siteSetting.findMany({
+      where: { key: { in: SEO_SETTING_KEYS as readonly string[] } },
+    })
+    const settings = buildSeoSettings(settingRows)
+    if (settings.organizationName) orgName = settings.organizationName
+    if (settings.organizationLogo) orgLogo = settings.organizationLogo
+  } catch {
+    // fall back to defaults — non-fatal
+  }
+
   // NewsArticle JSON-LD structured data — rendered server-side so search
   // engines see it in the initial HTML response.
-  const jsonLd = {
+  const newsLd = {
     "@context": "https://schema.org",
     "@type": "NewsArticle",
-    headline: serialized.title,
-    description: serialized.excerpt,
-    image: serialized.imageUrl ? [serialized.imageUrl] : undefined,
+    headline: effTitle,
+    description: effDesc,
+    image: effImage ? [effImage] : undefined,
     datePublished: serialized.publishedAt,
     dateModified: serialized.updatedAt,
     author: { "@type": "Person", name: serialized.author },
-    publisher: { "@type": "Organization", name: "USACricketers" },
+    publisher: {
+      "@type": "Organization",
+      name: orgName,
+      logo: { "@type": "ImageObject", url: orgLogo },
+    },
     mainEntityOfPage: {
       "@type": "WebPage",
-      "@id": `/news/${slug}`,
+      "@id": serialized.canonicalUrl || `/news/${slug}`,
     },
+  }
+
+  // BreadcrumbList JSON-LD — gives Google a clear site hierarchy for the
+  // article (Home → News → Article), which improves SERP appearance.
+  const breadcrumbLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: "/" },
+      { "@type": "ListItem", position: 2, name: "News", item: "/news" },
+      { "@type": "ListItem", position: 3, name: effTitle },
+    ],
   }
 
   return (
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(newsLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbLd) }}
       />
       <ArticlePageContent article={serialized} related={related} />
     </>

@@ -309,6 +309,7 @@ export function ArticleDetailView() {
   return (
     <>
     <SeoMeta
+      article={article}
       title={article.title}
       description={article.excerpt}
       image={article.imageUrl || `${typeof window !== "undefined" ? window.location.origin : ""}/api/og-image?article=${article.id}`}

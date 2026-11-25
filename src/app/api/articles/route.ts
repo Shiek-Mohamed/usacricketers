@@ -123,6 +123,14 @@ export async function POST(req: NextRequest) {
       featured: !!body.featured,
       published: body.published !== false,
       publishedAt: body.publishedAt ? new Date(body.publishedAt) : new Date(),
+      // SEO overrides — all optional, fall back to safe defaults
+      seoTitle: body.seoTitle || null,
+      seoDescription: body.seoDescription || null,
+      focusKeyword: body.focusKeyword || null,
+      canonicalUrl: body.canonicalUrl || null,
+      ogImageUrl: body.ogImageUrl || null,
+      robotsIndex: body.robotsIndex !== false,
+      robotsFollow: body.robotsFollow !== false,
     },
   })
   // Invalidate cached list pages so the new post appears immediately.

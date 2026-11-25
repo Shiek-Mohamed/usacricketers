@@ -11,7 +11,7 @@ interface FetchState<T> {
   refetch: () => void
 }
 
-function useFetch<T>(fn: () => Promise<T>, deps: unknown[] = []): FetchState<T> {
+export function useFetch<T>(fn: () => Promise<T>, deps: unknown[] = []): FetchState<T> {
   const [nonce, setNonce] = useState(0)
   const [doneNonce, setDoneNonce] = useState(-1)
   const [data, setData] = useState<T | null>(null)

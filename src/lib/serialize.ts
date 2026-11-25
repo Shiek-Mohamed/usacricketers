@@ -1,5 +1,5 @@
 import { parseBattingStats, parseBowlingStats, parseCategories, parsePowerPlayOvers, parseScorecard } from "./types"
-import type { Article, Banner, Gallery, LeagueAdmin, Match, PhotoItem, Player, Scorer, Series, SidebarBlock, SiteAdmin, Team, Video } from "./types"
+import type { Article, Banner, Gallery, LeagueAdmin, Match, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Team, Video } from "./types"
 import type { Prisma } from "@prisma/client"
 
 /** Safely convert a Prisma DateTime field to ISO string. PostgreSQL (via
@@ -132,6 +132,14 @@ export function serializeArticle(a: Prisma.ArticleGetPayload<Record<string, neve
     publishedAt: toISO(a.publishedAt),
     createdAt: toISO(a.createdAt),
     updatedAt: toISO(a.updatedAt),
+    seoTitle: a.seoTitle ?? null,
+    seoDescription: a.seoDescription ?? null,
+    focusKeyword: a.focusKeyword ?? null,
+    canonicalUrl: a.canonicalUrl ?? null,
+    ogImageUrl: a.ogImageUrl ?? null,
+    ogImageArticle: a.ogImageArticle ?? null,
+    robotsIndex: a.robotsIndex,
+    robotsFollow: a.robotsFollow,
   }
 }
 
@@ -265,5 +273,20 @@ export function serializeBanner(
     htmlContent: b.htmlContent,
     createdAt: toISO(b.createdAt),
     updatedAt: toISO(b.updatedAt),
+  }
+}
+
+export function serializeRedirect(
+  r: Prisma.RedirectGetPayload<Record<string, never>>
+): Redirect {
+  return {
+    id: r.id,
+    fromPath: r.fromPath,
+    toUrl: r.toUrl,
+    status: r.status,
+    note: r.note,
+    hits: r.hits,
+    createdAt: toISO(r.createdAt),
+    updatedAt: toISO(r.updatedAt),
   }
 }

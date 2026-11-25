@@ -107,6 +107,15 @@ export interface Article {
   publishedAt: string
   createdAt: string
   updatedAt: string
+  // ─── Per-article SEO overrides (SEO Studio) ────────────────────────────
+  seoTitle?: string | null
+  seoDescription?: string | null
+  focusKeyword?: string | null
+  canonicalUrl?: string | null
+  ogImageUrl?: string | null
+  ogImageArticle?: string | null
+  robotsIndex: boolean
+  robotsFollow: boolean
 }
 
 export interface Team {
@@ -271,6 +280,7 @@ export type ViewKey =
   | "league-admin-stats"
   | "league-admin-officials"
   | "admin-import-league"
+  | "admin-seo"
 
 export interface NavState {
   view: ViewKey
@@ -579,4 +589,116 @@ export interface ImportedLeagueData {
   league: ImportedLeague
   teams: ImportedTeam[]
   matches?: ImportedMatch[] // optional — can import teams-only
+}
+
+/* ─────────────────────────────── SEO Studio ─────────────────────────────── */
+
+/** A single article's SEO audit row — used by the SEO Studio Audit tab. */
+export interface SeoAuditRow {
+  id: string
+  title: string
+  slug: string
+  published: boolean
+  publishedAt: string
+  category: string
+  // Resolved (effective) SEO values — override-or-fallback so the audit
+  // table can grade each article by what will actually be rendered.
+  effectiveTitle: string
+  effectiveDescription: string
+  effectiveImage: string | null
+  focusKeyword: string | null
+  hasCanonical: boolean
+  robotsIndex: boolean
+  // Counts of issues found (used for the dashboard headline numbers).
+  issues: {
+    missingTitle: boolean
+    titleTooLong: boolean
+    titleTooShort: boolean
+    missingDescription: boolean
+    descriptionTooLong: boolean
+    descriptionTooShort: boolean
+    missingImage: boolean
+    missingFocusKeyword: boolean
+    noindex: boolean
+  }
+  // 0–100 SEO score (higher = better). Derived from the issue list — each
+  // issue deducts a weighted amount.
+  score: number
+}
+
+/** Aggregate counts for the SEO Studio dashboard header. */
+export interface SeoAuditSummary {
+  totalArticles: number
+  publishedArticles: number
+  draftArticles: number
+  noindexArticles: number
+  missingTitle: number
+  missingDescription: number
+  missingImage: number
+  missingFocusKeyword: number
+  avgScore: number
+  // Histogram buckets: [0-20, 21-40, 41-60, 61-80, 81-100]
+  scoreBuckets: number[]
+  recentRows: SeoAuditRow[]
+  worstRows: SeoAuditRow[]
+}
+
+/** Result of running the SEO analyzer on a single article draft. */
+export interface SeoAnalysisResult {
+  score: number
+  issues: {
+    missingTitle: boolean
+    titleTooLong: boolean
+    titleTooShort: boolean
+    missingDescription: boolean
+    descriptionTooLong: boolean
+    descriptionTooShort: boolean
+    missingImage: boolean
+    missingFocusKeyword: boolean
+    keywordNotInTitle: boolean
+    keywordNotInDescription: boolean
+    keywordNotInSlug: boolean
+    keywordNotInContent: boolean
+    keywordNotInHeadings: boolean
+    contentTooShort: boolean
+    noInternalLinks: boolean
+  }
+  // Human-readable list of suggestions for the editor.
+  suggestions: { severity: "good" | "warning" | "bad"; message: string }[]
+  // Effective values used during the analysis.
+  effectiveTitle: string
+  effectiveDescription: string
+  effectiveImage: string | null
+  // Lengths (for the live character counter UI).
+  titleLength: number
+  descriptionLength: number
+  wordCount: number
+}
+
+/** A 301/302 redirect rule. */
+export interface Redirect {
+  id: string
+  fromPath: string
+  toUrl: string
+  status: number
+  note: string
+  hits: number
+  createdAt: string
+  updatedAt: string
+}
+
+/** Shape of the global SEO settings object returned by /api/seo/settings. */
+export interface SeoSettings {
+  siteName: string
+  siteTitleTemplate: string // e.g. "%s — usacricketers"
+  defaultOgImage: string
+  twitterHandle: string // e.g. "@usacricketers"
+  organizationName: string
+  organizationLogo: string
+  organizationSameAs: string // JSON array of social URLs
+  robotsTxtRaw: string
+  googleSiteVerification: string
+  bingSiteVerification: string
+  facebookAppId: string
+  defaultLocale: string
 }

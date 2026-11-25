@@ -16,10 +16,12 @@ import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
-import { ArrowLeft, Save } from "lucide-react"
+import { ArrowLeft, Save, Search, Gauge } from "lucide-react"
 import { toast } from "sonner"
-import type { Article } from "@/lib/types"
+import type { Article, SeoAnalysisResult } from "@/lib/types"
+import { TITLE_MAX, TITLE_MIN, DESC_MAX, DESC_MIN, scoreColor, scoreLabel } from "@/lib/seo"
 
 const CATEGORIES = ["news", "feature", "analysis", "interview", "opinion"] as const
 
@@ -36,6 +38,14 @@ interface ArticleFormState {
   featured: boolean
   published: boolean
   publishedAt: string
+  // SEO overrides
+  seoTitle: string
+  seoDescription: string
+  focusKeyword: string
+  canonicalUrl: string
+  ogImageUrl: string
+  robotsIndex: boolean
+  robotsFollow: boolean
 }
 
 function emptyForm(): ArticleFormState {
@@ -52,6 +62,13 @@ function emptyForm(): ArticleFormState {
     featured: false,
     published: true,
     publishedAt: new Date().toISOString().slice(0, 16),
+    seoTitle: "",
+    seoDescription: "",
+    focusKeyword: "",
+    canonicalUrl: "",
+    ogImageUrl: "",
+    robotsIndex: true,
+    robotsFollow: true,
   }
 }
 
@@ -104,10 +121,68 @@ export function AdminArticleEditView() {
         featured: existing.featured,
         published: existing.published,
         publishedAt: toLocalInput(existing.publishedAt),
+        // SEO overrides — pull from the article if set, fall back to empty
+        // (the renderer treats empty as "use the base field").
+        seoTitle: existing.seoTitle || "",
+        seoDescription: existing.seoDescription || "",
+        focusKeyword: existing.focusKeyword || "",
+        canonicalUrl: existing.canonicalUrl || "",
+        ogImageUrl: existing.ogImageUrl || "",
+        robotsIndex: existing.robotsIndex ?? true,
+        robotsFollow: existing.robotsFollow ?? true,
       })
       setHydrated(true)
     }
   }, [existing, isCreate])
+
+  // ─── Live SEO analyzer ─────────────────────────────────────────────────
+  // Debounced: send the current draft to /api/seo/analyze and render the
+  // score + suggestions + SERP preview. Skip when there's nothing useful
+  // yet (no title + no content) to avoid noisy initial analysis.
+  const [analysis, setAnalysis] = useState<SeoAnalysisResult | null>(null)
+  const [analyzing, setAnalyzing] = useState(false)
+  useEffect(() => {
+    if (!form.title && !form.content) {
+      setAnalysis(null)
+      return
+    }
+    setAnalyzing(true)
+    const t = setTimeout(async () => {
+      try {
+        const result = await api.seo.analyze({
+          title: form.title,
+          excerpt: form.excerpt,
+          content: form.content,
+          slug: form.slug || slugify(form.title),
+          imageUrl: form.imageUrl || null,
+          seoTitle: form.seoTitle || null,
+          seoDescription: form.seoDescription || null,
+          focusKeyword: form.focusKeyword || null,
+          ogImageUrl: form.ogImageUrl || null,
+          canonicalUrl: form.canonicalUrl || null,
+          robotsIndex: form.robotsIndex,
+        })
+        setAnalysis(result)
+      } catch {
+        // silent — analyzer is best-effort
+      } finally {
+        setAnalyzing(false)
+      }
+    }, 600)
+    return () => clearTimeout(t)
+  }, [
+    form.title,
+    form.excerpt,
+    form.content,
+    form.slug,
+    form.imageUrl,
+    form.seoTitle,
+    form.seoDescription,
+    form.focusKeyword,
+    form.ogImageUrl,
+    form.canonicalUrl,
+    form.robotsIndex,
+  ])
 
   async function handleSubmit() {
     if (!form.title.trim()) {
@@ -377,6 +452,248 @@ export function AdminArticleEditView() {
               Shown as a small caption beneath the hero image on the article page.
             </p>
           </div>
+
+          {/* ─── SEO Studio section ─────────────────────────────────────── */}
+          <Card className="border-primary/30 bg-primary/[0.02]">
+            <CardContent className="p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Search className="h-4 w-4 text-primary" />
+                  <h3 className="text-sm font-semibold">SEO</h3>
+                  <Badge variant="secondary" className="text-[10px]">
+                    overrides title / excerpt / image when set
+                  </Badge>
+                </div>
+                {/* Live score */}
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-muted-foreground">SEO score</span>
+                  {analyzing ? (
+                    <span className="text-xs text-muted-foreground">analyzing…</span>
+                  ) : analysis ? (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ring-1 ring-inset",
+                        scoreColor(analysis.score),
+                      )}
+                    >
+                      <Gauge className="h-3 w-3" />
+                      {analysis.score}
+                      <span className="opacity-70 font-normal">· {scoreLabel(analysis.score)}</span>
+                    </span>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </div>
+              </div>
+
+              {/* SERP preview — what Google will show in search results */}
+              <div className="rounded-md border bg-white p-3">
+                <div className="text-[11px] text-muted-foreground mb-1 font-medium">
+                  SERP Preview
+                </div>
+                <div className="text-[#202124]">
+                  <div className="text-[#1a0dab] text-base leading-tight truncate">
+                    {analysis?.effectiveTitle || form.seoTitle || form.title || "Your article title"}
+                  </div>
+                  <div className="text-[#006621] text-xs truncate">
+                    usacricketers.com › news ›{" "}
+                    {form.slug || slugify(form.title || "your-article")}
+                  </div>
+                  <div className="text-[#545454] text-sm mt-0.5 line-clamp-2">
+                    {analysis?.effectiveDescription ||
+                      form.seoDescription ||
+                      form.excerpt ||
+                      "Your meta description will appear here. Add an excerpt or SEO description to control how this article looks in Google search results."}
+                  </div>
+                </div>
+              </div>
+
+              {/* Focus keyword */}
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="focusKeyword">Focus Keyword</Label>
+                  <Input
+                    id="focusKeyword"
+                    value={form.focusKeyword}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, focusKeyword: e.target.value }))
+                    }
+                    placeholder="e.g. india champions trophy"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    The primary keyword this article targets. Used for SEO scoring.
+                  </p>
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="canonicalUrl">Canonical URL (optional)</Label>
+                  <Input
+                    id="canonicalUrl"
+                    value={form.canonicalUrl}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, canonicalUrl: e.target.value }))
+                    }
+                    placeholder="auto → /news/[slug]"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Override only when this article is syndicated from another source.
+                  </p>
+                </div>
+              </div>
+
+              {/* SEO title */}
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="seoTitle">SEO Title</Label>
+                  <span
+                    className={cn(
+                      "text-[11px] tabular-nums",
+                      (form.seoTitle || form.title).length > TITLE_MAX
+                        ? "text-red-600 font-medium"
+                        : (form.seoTitle || form.title).length < TITLE_MIN
+                          ? "text-amber-600"
+                          : "text-emerald-600",
+                    )}
+                  >
+                    {(form.seoTitle || form.title).length} / {TITLE_MIN}-{TITLE_MAX}
+                  </span>
+                </div>
+                <Input
+                  id="seoTitle"
+                  value={form.seoTitle}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, seoTitle: e.target.value }))
+                  }
+                  placeholder={form.title || "falls back to article title"}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Overrides the title tag + OG title. Falls back to the article title when empty.
+                </p>
+              </div>
+
+              {/* SEO description */}
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="seoDescription">Meta Description</Label>
+                  <span
+                    className={cn(
+                      "text-[11px] tabular-nums",
+                      (form.seoDescription || form.excerpt).length > DESC_MAX
+                        ? "text-red-600 font-medium"
+                        : (form.seoDescription || form.excerpt).length < DESC_MIN
+                          ? "text-amber-600"
+                          : "text-emerald-600",
+                    )}
+                  >
+                    {(form.seoDescription || form.excerpt).length} / {DESC_MIN}-{DESC_MAX}
+                  </span>
+                </div>
+                <Textarea
+                  id="seoDescription"
+                  value={form.seoDescription}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, seoDescription: e.target.value }))
+                  }
+                  rows={2}
+                  placeholder={form.excerpt || "falls back to excerpt"}
+                />
+                <p className="text-xs text-muted-foreground">
+                  The snippet Google shows in search results. Aim for 120–155 characters.
+                </p>
+              </div>
+
+              {/* OG image */}
+              <div className="grid gap-1.5">
+                <Label htmlFor="ogImageUrl">Social Share Image (optional)</Label>
+                <Input
+                  id="ogImageUrl"
+                  value={form.ogImageUrl}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, ogImageUrl: e.target.value }))
+                  }
+                  placeholder="falls back to hero image"
+                />
+                <p className="text-xs text-muted-foreground">
+                  Override the OG/Twitter share image. Falls back to the hero image.
+                </p>
+              </div>
+
+              {/* Robots index/follow */}
+              <div className="flex flex-wrap items-center gap-6 pt-2 border-t">
+                <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                  <Switch
+                    checked={form.robotsIndex}
+                    onCheckedChange={(c) =>
+                      setForm((f) => ({ ...f, robotsIndex: c }))
+                    }
+                  />
+                  Allow indexing
+                  <span className="text-xs text-muted-foreground font-normal">
+                    (off → <code>noindex</code>)
+                  </span>
+                </label>
+                <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                  <Switch
+                    checked={form.robotsFollow}
+                    onCheckedChange={(c) =>
+                      setForm((f) => ({ ...f, robotsFollow: c }))
+                    }
+                  />
+                  Follow links
+                  <span className="text-xs text-muted-foreground font-normal">
+                    (off → <code>nofollow</code>)
+                  </span>
+                </label>
+              </div>
+
+              {/* Suggestions list */}
+              {analysis && analysis.suggestions.length > 0 && (
+                <div className="rounded-md border bg-card p-3 space-y-1.5 max-h-56 overflow-y-auto [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">
+                    Analysis
+                  </div>
+                  {analysis.suggestions.map((s, i) => (
+                    <div
+                      key={i}
+                      className={cn(
+                        "flex items-start gap-2 text-xs leading-relaxed",
+                        s.severity === "good" && "text-emerald-700",
+                        s.severity === "warning" && "text-amber-700",
+                        s.severity === "bad" && "text-red-700",
+                      )}
+                    >
+                      <span className="mt-0.5 shrink-0">
+                        {s.severity === "good" ? "✓" : s.severity === "warning" ? "⚠" : "✗"}
+                      </span>
+                      <span>{s.message}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Word count + score meter */}
+              {analysis && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>
+                      {analysis.wordCount} words · {analysis.titleLength}-char title ·{" "}
+                      {analysis.descriptionLength}-char description
+                    </span>
+                    <span>{scoreLabel(analysis.score)}</span>
+                  </div>
+                  <Progress
+                    value={analysis.score}
+                    className={cn(
+                      "h-1.5",
+                      analysis.score >= 80 && "[&>div]:bg-emerald-500",
+                      analysis.score >= 60 && analysis.score < 80 && "[&>div]:bg-amber-500",
+                      analysis.score >= 40 && analysis.score < 60 && "[&>div]:bg-orange-500",
+                      analysis.score < 40 && "[&>div]:bg-red-500",
+                    )}
+                  />
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* Toggles */}
           <div className="flex flex-wrap items-center gap-6 pt-1 border-t">

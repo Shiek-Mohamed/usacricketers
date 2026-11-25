@@ -27,10 +27,52 @@ model Article {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  // ─── Per-article SEO overrides (SEO Studio) ────────────────────────────
+  // All optional; when null the public renderer falls back to title/excerpt/
+  // imageUrl. Populated by the SEO Studio → "Edit SEO" flow.
+  seoTitle       String?  // Override the <title> + og:title
+  seoDescription String?  // Override <meta description> + og:description
+  focusKeyword   String?  // Primary keyword the article targets (for SEO scoring)
+  canonicalUrl   String?  // Explicit canonical URL (overrides auto /news/[slug])
+  ogImageUrl     String?  // Override the OG/Twitter share image
+  robotsIndex    Boolean  @default(true)  // false → <meta name="robots" content="noindex">
+  robotsFollow   Boolean  @default(true)  // false → adds nofollow
+  // OgImageArticle stores the SEO-studio-generated social card variant of the
+  // hero image. Set when an editor clicks "Generate social card".
+  ogImageArticle String?
+
   @@index([publishedAt])
   @@index([category, publishedAt])
   @@index([published, publishedAt])
   @@index([featured, publishedAt])
+  @@index([robotsIndex])
+}
+
+/// Site-wide key/value store — used by the SEO Studio for global SEO settings:
+/// defaultOgImage, siteTitleTemplate, twitterHandle, organizationJsonLd,
+/// robotsTxtRaw, googleSiteVerification, bingSiteVerification, etc. The value
+/// is always stored as a string; complex values are JSON-encoded.
+model SiteSetting {
+  key       String   @id
+  value     String   @default("")
+  updatedAt DateTime @updatedAt
+}
+
+/// 301/302 redirect rules — managed in the SEO Studio Redirects tab and
+/// applied by Next.js middleware (src/middleware.ts) on every request.
+/// `fromPath` is matched case-insensitively against the pathname (with leading
+/// slash, no query string); `toUrl` can be a path or absolute URL.
+model Redirect {
+  id        String   @id @default(cuid())
+  fromPath  String   @unique
+  toUrl     String
+  status    Int      @default(301) // 301 or 302
+  note      String   @default("")
+  hits      Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
 }
 
 model Team {

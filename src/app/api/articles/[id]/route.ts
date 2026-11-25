@@ -44,6 +44,17 @@ export async function PUT(
       featured: !!body.featured,
       published: body.published !== false,
       publishedAt: body.publishedAt ? new Date(body.publishedAt) : undefined,
+      // SEO overrides — only update fields that are explicitly present in the
+      // payload (so a partial PUT updating just `title` doesn't blow away the
+      // SEO data). `robotsIndex`/`robotsFollow` use explicit checks because
+      // their valid values include `false`.
+      ...(body.seoTitle !== undefined ? { seoTitle: body.seoTitle || null } : {}),
+      ...(body.seoDescription !== undefined ? { seoDescription: body.seoDescription || null } : {}),
+      ...(body.focusKeyword !== undefined ? { focusKeyword: body.focusKeyword || null } : {}),
+      ...(body.canonicalUrl !== undefined ? { canonicalUrl: body.canonicalUrl || null } : {}),
+      ...(body.ogImageUrl !== undefined ? { ogImageUrl: body.ogImageUrl || null } : {}),
+      ...(body.robotsIndex !== undefined ? { robotsIndex: !!body.robotsIndex } : {}),
+      ...(body.robotsFollow !== undefined ? { robotsFollow: !!body.robotsFollow } : {}),
     },
   })
   cacheDelPrefix("articles:list:")

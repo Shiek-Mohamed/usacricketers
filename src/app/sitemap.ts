@@ -68,7 +68,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     const [articles, matches, players, teams, series] = await Promise.all([
       db.article.findMany({
-        where: { published: true },
+        where: { published: true, robotsIndex: true },
         select: { id: true, slug: true, updatedAt: true },
         orderBy: { publishedAt: "desc" },
         take: 500,

@@ -1,6 +1,6 @@
 "use client"
 
-import type { Article, Banner, Gallery, Match, PaginatedArticles, Player, Series, SidebarBlock, Team, Video } from "./types"
+import type { Article, Banner, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Team, Video } from "./types"
 
 async function jsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`Request failed: ${res.status}`)
@@ -240,5 +240,57 @@ export const api = {
      *  increments the click counter then 302-redirects to banner.linkUrl.
      *  Direct navigation (no fetch). */
     clickUrl: (id: string) => `/api/banners/${id}/click`,
+  },
+  // ─── SEO Studio ────────────────────────────────────────────────────────
+  seo: {
+    /** Get the site-wide audit summary + all rows. Admin-only. */
+    audit: () =>
+      fetch("/api/seo/audit").then(
+        jsonOrThrow<{ summary: SeoAuditSummary; rows: SeoAuditRow[] }>,
+      ),
+    /** Run the SEO analyzer on a draft or existing article. Admin-only. */
+    analyze: (body: {
+      id?: string
+      title?: string
+      excerpt?: string
+      content?: string
+      slug?: string
+      imageUrl?: string | null
+      seoTitle?: string | null
+      seoDescription?: string | null
+      focusKeyword?: string | null
+      ogImageUrl?: string | null
+      ogImageArticle?: string | null
+      canonicalUrl?: string | null
+      robotsIndex?: boolean
+    }) =>
+      postJSON<SeoAnalysisResult>("/api/seo/analyze", body),
+    /** Get the global SEO settings (public). */
+    getSettings: () => fetch("/api/seo/settings").then(jsonOrThrow<SeoSettings>),
+    /** Save the global SEO settings (admin-only). Pass a partial object —
+     *  only keys present in the payload are persisted. */
+    saveSettings: (data: Partial<SeoSettings>) =>
+      putJSON<SeoSettings>("/api/seo/settings", data),
+    /** List all redirect rules. Admin-only. */
+    listRedirects: (q?: string) =>
+      fetch(`/api/seo/redirects${q ? `?q=${encodeURIComponent(q)}` : ""}`).then(
+        jsonOrThrow<Redirect[]>,
+      ),
+    createRedirect: (data: {
+      fromPath: string
+      toUrl: string
+      status?: 301 | 302
+      note?: string
+    }) => postJSON<Redirect>("/api/seo/redirects", data),
+    updateRedirect: (
+      id: string,
+      data: Partial<{
+        fromPath: string
+        toUrl: string
+        status: 301 | 302
+        note: string
+      }>,
+    ) => putJSON<Redirect>(`/api/seo/redirects/${id}`, data),
+    removeRedirect: (id: string) => delJSON(`/api/seo/redirects/${id}`),
   },
 }

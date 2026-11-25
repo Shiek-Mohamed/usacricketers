@@ -52,6 +52,7 @@ import {
   ArrowRight,
   Ban,
   Gauge,
+  Link as LinkIcon,
 } from "lucide-react"
 import type { Redirect, SeoAuditRow, SeoAuditSummary, SeoSettings } from "@/lib/types"
 
@@ -161,7 +162,7 @@ function AuditTab() {
   return (
     <div className="space-y-5">
       {/* Headline stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
         <StatCard
           label="Articles"
           value={summary.totalArticles}
@@ -197,6 +198,13 @@ function AuditTab() {
           value={summary.missingImage}
           icon={ImageOff}
           tone={summary.missingImage > 0 ? "warn" : "good"}
+        />
+        <StatCard
+          label="No Internal Links"
+          value={summary.missingInternalLinks}
+          icon={LinkIcon}
+          tone={summary.missingInternalLinks > 0 ? "warn" : "good"}
+          hint={summary.missingInternalLinks > 0 ? "add cross-links" : undefined}
         />
         <StatCard
           label="No-Index"

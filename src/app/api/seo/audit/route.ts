@@ -43,6 +43,7 @@ export async function GET(req: NextRequest) {
     missingDescription: rows.filter((r) => r.issues.missingDescription).length,
     missingImage: rows.filter((r) => r.issues.missingImage).length,
     missingFocusKeyword: rows.filter((r) => r.issues.missingFocusKeyword).length,
+    missingInternalLinks: rows.filter((r) => r.issues.noInternalLinks).length,
     avgScore: rows.length === 0
       ? 0
       : Math.round(rows.reduce((s, r) => s + r.score, 0) / rows.length),

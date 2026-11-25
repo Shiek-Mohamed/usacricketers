@@ -8,6 +8,7 @@ import { AdminShell } from "@/components/admin/admin-shell"
 import { MarkdownEditor } from "@/components/admin/markdown-editor"
 import { UploadButton } from "@/components/admin/upload-button"
 import { AuthorCombobox } from "@/components/admin/author-combobox"
+import { InternalLinksPanel } from "@/components/admin/internal-links-panel"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -206,6 +207,10 @@ export function AdminArticleEditView() {
           ogImageUrl: form.ogImageUrl || null,
           canonicalUrl: form.canonicalUrl || null,
           robotsIndex: form.robotsIndex,
+          // Pass the currently-selected category/tag slugs so the
+          // suggestion engine can score candidates by shared taxonomy.
+          categorySlugs: form.categories,
+          tagSlugs: form.tags,
         })
         setAnalysis(result)
       } catch {
@@ -227,6 +232,10 @@ export function AdminArticleEditView() {
     form.ogImageUrl,
     form.canonicalUrl,
     form.robotsIndex,
+    // Taxonomy changes affect the suggested-links scoring, so re-run the
+    // analyzer when categories or tags change.
+    form.categories,
+    form.tags,
   ])
 
   async function handleSubmit() {
@@ -870,6 +879,14 @@ export function AdminArticleEditView() {
                     )}
                   />
                 </div>
+              )}
+
+              {/* ─── Internal Links panel ────────────────────────────────
+                  Shows: (1) found internal links with valid/broken status,
+                  (2) broken-link warnings, (3) suggested articles to link
+                  to with one-click "copy markdown" buttons. */}
+              {analysis && (
+                <InternalLinksPanel analysis={analysis} />
               )}
             </CardContent>
           </Card>

@@ -11,7 +11,7 @@
  * SEO Studio UI can show what's contributing to the score.
  */
 
-import type { SeoAnalysisResult, SeoAuditRow, SeoSettings } from "./types"
+import type { SeoAnalysisResult, SeoAuditRow, SeoSettings, InternalLink } from "./types"
 import type { Prisma } from "@prisma/client"
 
 // ─── Length thresholds (in characters) ────────────────────────────────────
@@ -190,7 +190,96 @@ export function extractHeadings(md: string): string {
 /** Check whether an internal link (to /news/, /matches/, etc.) appears in the
  *  content — used by the noInternalLinks check. */
 export function hasInternalLink(md: string): boolean {
-  return /\]\((\/news\/|\/matches\/|\/players\/|\/teams\/|\/league\/|\/?view=)/i.test(md)
+  return /\]\((\/news\/|\/matches\/|\/players\/|\/teams\/|\/authors\/|\/league\/|\/?view=)/i.test(md)
+}
+
+/** Classify an internal URL by its path prefix → link type. Used by
+ *  extractInternalLinks to tag each link, and by the validity checker to
+ *  know which DB table to look up. */
+export function linkTypeFromUrl(url: string): InternalLink["type"] {
+  if (url.startsWith("/news/category/")) return "category"
+  if (url.startsWith("/news/tag/")) return "tag"
+  if (url.startsWith("/news/")) return "article"
+  if (url.startsWith("/authors/")) return "author"
+  if (url.startsWith("/matches/")) return "match"
+  if (url.startsWith("/players/")) return "player"
+  if (url.startsWith("/teams/")) return "team"
+  if (url.startsWith("/league/")) return "series"
+  return "other"
+}
+
+/** Extract the slug from an internal URL — strips the path prefix.
+ *  e.g. "/news/india-t20-final" → "india-t20-final",
+ *  "/authors/jane-doe" → "jane-doe", "/news/category/news" → "news". */
+export function slugFromInternalUrl(url: string): string {
+  // Strip query string + hash first.
+  const path = url.split("?")[0].split("#")[0]
+  // Match the longest known prefix + capture the slug.
+  const m = path.match(
+    /^\/(?:news\/(?:category\/|tag\/)?|authors\/|matches\/|players\/|teams\/|league\/)([^/]+)$/,
+  )
+  return m ? decodeURIComponent(m[1]) : ""
+}
+
+/** Extract all internal links from markdown content. Returns one entry per
+ *  link, with the URL, type, slug, + anchor text. Used by the SEO analyzer
+ *  to populate the `internalLinks` array + detect broken links.
+ *
+ *  Handles both markdown link syntax `[text](/path)` and inline HTML
+ *  `<a href="/path">text</a>`. Bare URLs (/news/foo) in plain text are NOT
+ *  matched — markdown link syntax is the canonical form. */
+export function extractInternalLinks(md: string): InternalLink[] {
+  if (!md) return []
+  const links: InternalLink[] = []
+  const seen = new Set<string>()
+
+  // Markdown links: [text](url) or [text](url "title")
+  // Negative lookbehind on `!` so we don't match images `![alt](url)`.
+  const mdLinkRe = /(?<!\!)\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g
+  let m: RegExpExecArray | null
+  while ((m = mdLinkRe.exec(md)) !== null) {
+    const text = m[1]
+    let url = m[2]
+    // Only internal links — must start with `/` (relative) or the site's
+    // own origin. Skip external http(s) links + anchors (#foo) + mailto.
+    if (!url.startsWith("/")) {
+      // Strip the origin if it's an absolute URL to the same site.
+      const originMatch = url.match(/^https?:\/\/[^/]+(\/.*)$/)
+      if (!originMatch) continue
+      url = originMatch[1]
+    }
+    // Skip pure anchors + query-only links.
+    if (url === "/" || url.startsWith("/#") || url.startsWith("#")) continue
+    // Skip ?view=... SPA links (they're not indexable archive pages).
+    if (url.startsWith("/?") || url.includes("?view=")) continue
+    // Dedup by URL (keep the first occurrence's text).
+    if (seen.has(url)) continue
+    seen.add(url)
+    const type = linkTypeFromUrl(url)
+    const slug = slugFromInternalUrl(url)
+    links.push({ url, type, slug, text, valid: null })
+  }
+
+  // Inline HTML links: <a href="/path">text</a>
+  const htmlLinkRe = /<a\s+[^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/gi
+  while ((m = htmlLinkRe.exec(md)) !== null) {
+    let url = m[1]
+    const text = m[2]
+    if (!url.startsWith("/")) {
+      const originMatch = url.match(/^https?:\/\/[^/]+(\/.*)$/)
+      if (!originMatch) continue
+      url = originMatch[1]
+    }
+    if (url === "/" || url.startsWith("/#") || url.startsWith("#")) continue
+    if (url.startsWith("/?") || url.includes("?view=")) continue
+    if (seen.has(url)) continue
+    seen.add(url)
+    const type = linkTypeFromUrl(url)
+    const slug = slugFromInternalUrl(url)
+    links.push({ url, type, slug, text, valid: null })
+  }
+
+  return links
 }
 
 /** Lowercase, trim, multi-space-normalize a keyword for comparison. */
@@ -212,6 +301,14 @@ export function analyzeArticle(input: AnalyzeInput): SeoAnalysisResult {
   const headings = extractHeadings(input.content || "")
   const slugLower = (input.slug || "").toLowerCase()
 
+  // Extract internal links from the content. The `valid` field is null
+  // here — the API route fills it in via DB lookups.
+  const internalLinks = extractInternalLinks(input.content || "")
+  const internalLinkCount = internalLinks.length
+  // brokenLinks is empty here — the API route populates it after checking
+  // each link's validity against the DB.
+  const brokenLinks: string[] = []
+
   const issues: SeoAnalysisResult["issues"] = {
     missingTitle: !title,
     titleTooLong: title.length > TITLE_MAX,
@@ -230,7 +327,11 @@ export function analyzeArticle(input: AnalyzeInput): SeoAnalysisResult {
     keywordNotInHeadings:
       !!focusKeyword && !headings.includes(kwLower),
     contentTooShort: wordCount < CONTENT_MIN_WORDS,
-    noInternalLinks: !hasInternalLink(input.content || ""),
+    noInternalLinks: internalLinkCount === 0,
+    // brokenInternalLinks is set to false here — the API route updates it
+    // after running DB validity checks. The pure-function analyzer can't
+    // know which links are broken.
+    brokenInternalLinks: false,
   }
 
   // ─── Weighted scoring ──────────────────────────────────────────────────
@@ -256,6 +357,7 @@ export function analyzeArticle(input: AnalyzeInput): SeoAnalysisResult {
     keywordNotInHeadings: 5,
     contentTooShort: 5,
     noInternalLinks: 4,
+    brokenInternalLinks: 6, // broken links hurt SEO + UX — bigger penalty than missing
   }
   ;(Object.keys(DEDUCT) as (keyof typeof DEDUCT)[]).forEach((k) => {
     if (issues[k]) score -= DEDUCT[k]
@@ -295,8 +397,11 @@ export function analyzeArticle(input: AnalyzeInput): SeoAnalysisResult {
   }
   push(!issues.contentTooShort, "good", `Content length is good (${wordCount} words).`)
   push(issues.contentTooShort, "warning", `Content is short (${wordCount} < ${CONTENT_MIN_WORDS} words) — Google favors longer, more substantive articles.`)
-  push(!issues.noInternalLinks, "good", "Content has at least one internal link.")
-  push(issues.noInternalLinks, "warning", "Add at least one internal link — links to related articles improve crawlability + engagement.")
+  if (internalLinkCount === 0) {
+    push(true, "warning", "Add at least one internal link — links to related articles improve crawlability + engagement.")
+  } else {
+    push(true, "good", `Content has ${internalLinkCount} internal link${internalLinkCount === 1 ? "" : "s"}.`)
+  }
 
   return {
     score,
@@ -308,6 +413,10 @@ export function analyzeArticle(input: AnalyzeInput): SeoAnalysisResult {
     titleLength: title.length,
     descriptionLength: description.length,
     wordCount,
+    internalLinks,
+    brokenLinks,
+    suggestedLinks: [], // populated by the API route (needs DB access)
+    internalLinkCount,
   }
 }
 
@@ -323,6 +432,10 @@ export function buildAuditRow(
   const description = effectiveDescription(a)
   const image = effectiveImage(a)
   const focusKeyword = (a.focusKeyword || "").trim()
+  // Check the article content for any internal links. Uses the lightweight
+  // regex check (not the full extractInternalLinks) since the audit just
+  // needs a boolean for the dashboard headline number.
+  const hasLinks = hasInternalLink(a.content || "")
 
   const issues: SeoAuditRow["issues"] = {
     missingTitle: !title,
@@ -334,6 +447,7 @@ export function buildAuditRow(
     missingImage: !image,
     missingFocusKeyword: !focusKeyword,
     noindex: a.robotsIndex === false,
+    noInternalLinks: !hasLinks,
   }
 
   // Compact scoring for the audit — same weights as the analyzer, minus the
@@ -349,6 +463,7 @@ export function buildAuditRow(
     missingImage: 12,
     missingFocusKeyword: 10,
     noindex: 30, // big penalty — noindex means it won't be indexed at all
+    noInternalLinks: 4,
   }
   ;(Object.keys(DEDUCT) as (keyof typeof DEDUCT)[]).forEach((k) => {
     if (issues[k]) score -= DEDUCT[k]

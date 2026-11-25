@@ -671,6 +671,7 @@ export interface SeoAuditRow {
     missingImage: boolean
     missingFocusKeyword: boolean
     noindex: boolean
+    noInternalLinks: boolean
   }
   // 0–100 SEO score (higher = better). Derived from the issue list — each
   // issue deducts a weighted amount.
@@ -687,6 +688,7 @@ export interface SeoAuditSummary {
   missingDescription: number
   missingImage: number
   missingFocusKeyword: number
+  missingInternalLinks: number
   avgScore: number
   // Histogram buckets: [0-20, 21-40, 41-60, 61-80, 81-100]
   scoreBuckets: number[]
@@ -713,6 +715,7 @@ export interface SeoAnalysisResult {
     keywordNotInHeadings: boolean
     contentTooShort: boolean
     noInternalLinks: boolean
+    brokenInternalLinks: boolean
   }
   // Human-readable list of suggestions for the editor.
   suggestions: { severity: "good" | "warning" | "bad"; message: string }[]
@@ -724,6 +727,53 @@ export interface SeoAnalysisResult {
   titleLength: number
   descriptionLength: number
   wordCount: number
+  // ─── Internal links analysis ──────────────────────────────────────────
+  // All internal links found in the content, with their type + validity.
+  // `valid` is null when the analyzer ran without DB access (e.g. the
+  // client-side analyzer); the server-side analyzer sets it to true/false.
+  internalLinks: InternalLink[]
+  // Internal URLs that don't resolve to published content. Surfaced as a
+  // "broken links" issue + shown in the editor with a fix suggestion.
+  brokenLinks: string[]
+  // Suggested articles to link to — related by shared tags/categories/
+  // focus keyword, excluding articles already linked + the current article.
+  // Empty when the analyzer ran without DB access.
+  suggestedLinks: SuggestedLink[]
+  // Total count of internal links found (separate from the array so the
+  // client can show a number even when the array is empty).
+  internalLinkCount: number
+}
+
+/** A single internal link found in the article content. */
+export interface InternalLink {
+  /** Raw URL as it appears in the markdown (e.g. "/news/india-t20-final"). */
+  url: string
+  /** Link type — derived from the URL path prefix. */
+  type: "article" | "category" | "tag" | "author" | "match" | "player" | "team" | "series" | "other"
+  /** Slug extracted from the URL (e.g. "india-t20-final" for /news/india-t20-final). */
+  slug: string
+  /** Anchor text of the link (the visible text inside `[...]`). */
+  text: string
+  /** True when the link resolves to published content; false when it 404s;
+   *  null when the analyzer didn't have DB access to check. */
+  valid: boolean | null
+}
+
+/** A suggested article to link to from the current article. */
+export interface SuggestedLink {
+  id: string
+  title: string
+  slug: string
+  /** Markdown link snippet ready to paste into the content:
+   *  `[Article Title](/news/slug)`. */
+  markdown: string
+  /** Why this article was suggested (e.g. "3 shared tags", "same category"). */
+  reason: string
+  /** Score used for ranking — higher = more relevant. */
+  score: number
+  /** The article's hero image (for a thumbnail preview in the UI). */
+  imageUrl: string | null
+  publishedAt: string
 }
 
 /** A 301/302 redirect rule. */

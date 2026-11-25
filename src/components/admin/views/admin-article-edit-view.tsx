@@ -7,6 +7,7 @@ import { api } from "@/lib/api"
 import { AdminShell } from "@/components/admin/admin-shell"
 import { MarkdownEditor } from "@/components/admin/markdown-editor"
 import { UploadButton } from "@/components/admin/upload-button"
+import { AuthorCombobox } from "@/components/admin/author-combobox"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -35,7 +36,11 @@ interface ArticleFormState {
   imageUrl: string
   imageCaption: string
   categories: string[]
-  author: string
+  // Author — `authorSlug` is the canonical reference (resolved to an Author
+  // entity by the API on save). `authorName` is kept for the legacy
+  // `Article.author: String` column + shown in the byline during editing.
+  authorSlug: string | null
+  authorName: string
   tags: string[] // array of tag names/slugs — sent to API which resolves to Tag entities
   featured: boolean
   published: boolean
@@ -59,7 +64,8 @@ function emptyForm(): ArticleFormState {
     imageUrl: "",
     imageCaption: "",
     categories: ["news"],
-    author: "",
+    authorSlug: null,
+    authorName: "",
     tags: [],
     featured: false,
     published: true,
@@ -152,7 +158,10 @@ export function AdminArticleEditView() {
         imageUrl: existing.imageUrl || "",
         imageCaption: existing.imageCaption || "",
         categories: catSlugs,
-        author: existing.author,
+        // Author — prefer the entity from the FK (authorObject); fall back
+        // to the legacy `author: String` column when authorId is null.
+        authorSlug: existing.authorObject?.slug ?? null,
+        authorName: existing.authorObject?.name ?? existing.author,
         tags: tagNames,
         featured: existing.featured,
         published: existing.published,
@@ -231,8 +240,12 @@ export function AdminArticleEditView() {
     }
     setSaving(true)
     try {
+      // Send the canonical author reference (authorSlug) + the legacy
+      // authorName string (so the API can fall back to it if needed).
       const payload = {
         ...form,
+        author: form.authorName,
+        authorSlug: form.authorSlug,
         slug: form.slug || slugify(form.title),
       }
       if (!isCreate && id) {
@@ -458,14 +471,25 @@ export function AdminArticleEditView() {
               )}
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="author">Author</Label>
-              <Input
-                id="author"
-                value={form.author}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, author: e.target.value }))
-                }
-                placeholder="e.g. USA Cricketers staff"
+              <Label>Author</Label>
+              <p className="text-xs text-muted-foreground">
+                Searchable list — pick an existing author or click{" "}
+                <strong>+ New author</strong> at the bottom to create one.
+                Each author gets an indexable profile at{" "}
+                <code className="font-mono text-[10px]">/authors/&lt;slug&gt;</code>.
+              </p>
+              <AuthorCombobox
+                value={form.authorSlug}
+                onChange={(slug, author) => {
+                  setForm((f) => ({
+                    ...f,
+                    authorSlug: slug,
+                    // Update the legacy authorName field too — used for the
+                    // byline preview + as a fallback if the authorSlug
+                    // lookup fails on save.
+                    authorName: author?.name ?? "",
+                  }))
+                }}
               />
             </div>
           </div>

@@ -26,7 +26,6 @@ import {
   ChevronRight,
   Newspaper,
   Clock,
-  User,
   Info,
   ArrowLeft,
   Home as HomeIcon,
@@ -325,6 +324,12 @@ export function ArticleDetailView() {
   // already declared above at line ~252 for the related-articles hook —
   // that one is a string slug. This one is a chip object.)
   const primaryCategoryChip = categoryChips[0]
+  // Author entity — prefer authorObject from the FK relation; fall back to
+  // the legacy `author: String` column for backward compat.
+  const authorEntity = article.authorObject
+  const authorName = authorEntity?.name ?? article.author
+  const authorSlug = authorEntity?.slug
+  const authorAvatar = authorEntity?.avatarUrl
   // Legacy `tags` string kept for the SeoMeta `keywords` prop (backward-compat
   // with the old API shape — keywords split on the CSV string).
   const tags = article.tags
@@ -381,9 +386,24 @@ export function ArticleDetailView() {
                 {article.excerpt}
               </p>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <User className="h-3.5 w-3.5" />
-                  {article.author}
+                <span className="inline-flex items-center gap-1.5">
+                  {authorAvatar && (
+                    <img
+                      src={authorAvatar}
+                      alt=""
+                      className="h-5 w-5 rounded-full object-cover"
+                    />
+                  )}
+                  {authorSlug ? (
+                    <a
+                      href={`/authors/${authorSlug}`}
+                      className="hover:text-foreground hover:underline font-medium"
+                    >
+                      {authorName}
+                    </a>
+                  ) : (
+                    <span className="font-medium">{authorName}</span>
+                  )}
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5" />

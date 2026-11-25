@@ -9,6 +9,7 @@ import {
   resolveTagIds,
   syncArticleTaxonomy,
   parseTagsCsv,
+  resolveAuthor,
   slugify as taxonomySlugify,
 } from "@/lib/taxonomy"
 import type { Prisma } from "@prisma/client"
@@ -18,10 +19,12 @@ const MAX_PAGE_SIZE = 100
 const LIST_TTL = 10_000 // 10s — short so fresh posts appear quickly
 
 /** Shared include clause so every serializer call sees the join-table
- *  relations and populates `categoryObjects` / `tagObjects`. */
+ *  relations + the author relation and populates `categoryObjects`,
+ *  `tagObjects`, and `authorObject`. */
 const ARTICLE_INCLUDE = {
   articleCategories: { include: { category: true } },
   articleTags: { include: { tag: true } },
+  authorRef: true,
 } satisfies Prisma.ArticleInclude
 
 function parsePagination(req: NextRequest) {
@@ -159,6 +162,17 @@ export async function POST(req: NextRequest) {
   const { ids: categoryIds, slugs: categorySlugs } = await resolveCategoryIds(incomingCategories)
   const { ids: tagIds, slugs: tagSlugs } = await resolveTagIds(incomingTags)
 
+  // Resolve the author reference — accepts authorId, authorSlug, or the
+  // legacy author: string. Returns the Author entity ID + the display name
+  // (which we also write to the legacy `author: String` column).
+  const author = await resolveAuthor({
+    authorId: body.authorId,
+    authorSlug: body.authorSlug,
+    author: body.author,
+  })
+  const authorId = author?.id ?? null
+  const authorName = author?.name || body.author || "USA Cricketers staff"
+
   const article = await db.article.create({
     data: {
       title: body.title,
@@ -167,9 +181,10 @@ export async function POST(req: NextRequest) {
       content: body.content || "",
       imageUrl: body.imageUrl || null,
       imageCaption: body.imageCaption || null,
-      // Legacy columns kept in sync — slug array JSON + CSV string.
+      // Legacy columns kept in sync — slug array JSON + CSV string + author name.
       category: JSON.stringify(categorySlugs.length > 0 ? categorySlugs : ["news"]),
-      author: body.author || "USA Cricketers staff",
+      author: authorName,
+      authorId,
       tags: tagSlugs.join(", "),
       featured: !!body.featured,
       published: body.published !== false,
@@ -190,7 +205,7 @@ export async function POST(req: NextRequest) {
   await syncArticleTaxonomy(article.id, categoryIds, tagIds)
 
   // Re-fetch with the joins populated so the response includes
-  // `categoryObjects` + `tagObjects`.
+  // `categoryObjects` + `tagObjects` + `authorObject`.
   const withTaxonomy = await db.article.findUnique({
     where: { id: article.id },
     include: ARTICLE_INCLUDE,
@@ -200,5 +215,6 @@ export async function POST(req: NextRequest) {
   cacheDelPrefix("articles:list:")
   cacheDelPrefix("categories:list:")
   cacheDelPrefix("tags:list:")
+  cacheDelPrefix("authors:list:")
   return NextResponse.json(serializeArticle(withTaxonomy ?? article), { status: 201 })
 }

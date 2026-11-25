@@ -19,7 +19,6 @@ import {
   ChevronRight,
   Newspaper,
   Clock,
-  User,
   Home as HomeIcon,
 } from "lucide-react"
 
@@ -270,6 +269,13 @@ export function ArticlePageContent({
   // first category slug when no entities are loaded.
   const primaryCategory = categoryChips[0]
 
+  // Author entity — prefer authorObject from the FK relation; fall back to
+  // the legacy `author: String` column for backward compat.
+  const authorEntity = article.authorObject
+  const authorName = authorEntity?.name ?? article.author
+  const authorSlug = authorEntity?.slug
+  const authorAvatar = authorEntity?.avatarUrl
+
   return (
     <div className="flex min-h-screen flex-col bg-background">
       <Header />
@@ -298,9 +304,24 @@ export function ArticlePageContent({
                       {article.excerpt}
                     </p>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <User className="h-3.5 w-3.5" />
-                        {article.author}
+                      <span className="inline-flex items-center gap-1.5">
+                        {authorAvatar && (
+                          <img
+                            src={authorAvatar}
+                            alt=""
+                            className="h-5 w-5 rounded-full object-cover"
+                          />
+                        )}
+                        {authorSlug ? (
+                          <a
+                            href={`/authors/${authorSlug}`}
+                            className="hover:text-foreground hover:underline font-medium"
+                          >
+                            {authorName}
+                          </a>
+                        ) : (
+                          <span className="font-medium">{authorName}</span>
+                        )}
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />

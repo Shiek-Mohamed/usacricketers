@@ -1,6 +1,6 @@
 "use client"
 
-import type { Article, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
+import type { Article, Author, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
 
 async function jsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`Request failed: ${res.status}`)
@@ -327,5 +327,24 @@ export const api = {
     update: (id: string, data: Partial<Tag>) =>
       putJSON<Tag>(`/api/tags/${id}`, data),
     remove: (id: string) => delJSON(`/api/tags/${id}`),
+  },
+  // ─── Authors ──────────────────────────────────────────────────────────
+  authors: {
+    /** List authors. Pass `withCounts=true` for article counts; `q` to
+     *  filter by name; `limit` to cap results. */
+    list: (params?: { withCounts?: boolean; q?: string; limit?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.withCounts) qs.set("withCounts", "true")
+      if (params?.q) qs.set("q", params.q)
+      if (params?.limit) qs.set("limit", String(params.limit))
+      const q = qs.toString()
+      return fetch(`/api/authors${q ? `?${q}` : ""}`).then(jsonOrThrow<Author[]>)
+    },
+    get: (id: string) => fetch(`/api/authors/${id}`).then(jsonOrThrow<Author>),
+    create: (data: Partial<Author> & { name: string }) =>
+      postJSON<Author>("/api/authors", data),
+    update: (id: string, data: Partial<Author>) =>
+      putJSON<Author>(`/api/authors/${id}`, data),
+    remove: (id: string) => delJSON(`/api/authors/${id}`),
   },
 }

@@ -67,8 +67,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let seriesPages: MetadataRoute.Sitemap = []
   let categoryPages: MetadataRoute.Sitemap = []
   let tagPages: MetadataRoute.Sitemap = []
+  let authorPages: MetadataRoute.Sitemap = []
   try {
-    const [articles, matches, players, teams, series, categories, tags] = await Promise.all([
+    const [articles, matches, players, teams, series, categories, tags, authors] = await Promise.all([
       db.article.findMany({
         where: { published: true, robotsIndex: true },
         select: { id: true, slug: true, updatedAt: true },
@@ -115,6 +116,20 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         select: { slug: true, updatedAt: true },
         orderBy: { name: "asc" },
         take: 500,
+      }),
+      // Only authors with at least 1 published article.
+      db.author.findMany({
+        where: {
+          articles: {
+            some: {
+              published: true,
+              publishedAt: { lte: new Date() },
+            },
+          },
+        },
+        select: { slug: true, updatedAt: true },
+        orderBy: { name: "asc" },
+        take: 200,
       }),
     ])
     articlePages = articles
@@ -164,6 +179,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly" as const,
       priority: 0.5,
     }))
+    // Author profiles — indexable Person pages. Same priority as categories
+    // (0.6) since authors are a key E-E-A-T signal for Google.
+    authorPages = authors.map((a) => ({
+      url: `${baseUrl}/authors/${a.slug}`,
+      lastModified: a.updatedAt,
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    }))
   } catch {
     // DB unavailable (build-time / no volume) — return static pages only.
   }
@@ -173,6 +196,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...articlePages,
     ...categoryPages,
     ...tagPages,
+    ...authorPages,
     ...matchPages,
     ...playerPages,
     ...teamPages,

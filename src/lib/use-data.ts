@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { api } from "./api"
-import type { Article, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
+import type { Article, Author, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
 
 interface FetchState<T> {
   data: T | null
@@ -115,4 +115,12 @@ export const useTags = (params?: { withCounts?: boolean; q?: string; limit?: num
     params?.q,
     params?.limit,
     params?.minCount,
+  ])
+/** List authors. Pass `withCounts=true` for article counts (used by the
+ *  article editor's author combobox + the author profile pages). */
+export const useAuthors = (params?: { withCounts?: boolean; q?: string; limit?: number }) =>
+  useFetch<Author[]>(() => api.authors.list(params), [
+    params?.withCounts,
+    params?.q,
+    params?.limit,
   ])

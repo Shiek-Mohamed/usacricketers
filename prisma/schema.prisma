@@ -20,6 +20,8 @@ model Article {
   imageCaption String?
   category    String   @default("news") // news, feature, analysis, interview, opinion
   author      String   @default("ESPNcricinfo staff")
+  authorId    String?  // FK to Author.authorId; null for legacy rows
+  authorRef   Author?  @relation(fields: [authorId], references: [id], onDelete: SetNull)
   tags        String   @default("")
   featured    Boolean  @default(false)
   published   Boolean  @default(true)
@@ -46,12 +48,33 @@ model Article {
   @@index([published, publishedAt])
   @@index([featured, publishedAt])
   @@index([robotsIndex])
+  @@index([authorId])
   // Join-table relations — categories + tags are now proper entities.
   // Legacy `category` (JSON-array string) + `tags` (CSV string) columns are
   // kept in sync on save so existing code that reads them directly keeps
   // working, but the canonical source of truth is the join tables.
   articleCategories ArticleCategory[]
   articleTags       ArticleTag[]
+}
+
+/// An author / contributor. Each author has an indexable profile page at
+/// /authors/[slug] listing all their articles, with Person JSON-LD for
+/// Google's E-E-A-T signals. The legacy `Article.author: String` column is
+/// kept in sync with `Author.name` so existing code keeps working.
+model Author {
+  id             String   @id @default(cuid())
+  name           String   @unique
+  slug           String   @unique
+  bio            String   @default("")
+  avatarUrl      String?
+  role           String   @default("Staff Writer") // e.g. "Editor", "Contributor"
+  twitterHandle  String?  // e.g. "@usacricketers" — used for sameAs JSON-LD
+  websiteUrl     String?  // personal site / blog
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  articles       Article[]
+
+  @@index([name])
 }
 
 /// A category (e.g. "news", "feature", "interview"). Categories can be

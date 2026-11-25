@@ -1,5 +1,5 @@
 import { parseBattingStats, parseBowlingStats, parseCategories, parsePowerPlayOvers, parseScorecard } from "./types"
-import type { Article, Banner, Category, Gallery, LeagueAdmin, Match, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Tag, Team, Video } from "./types"
+import type { Article, Author, Banner, Category, Gallery, LeagueAdmin, Match, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Tag, Team, Video } from "./types"
 import type { Prisma } from "@prisma/client"
 
 /** Safely convert a Prisma DateTime field to ISO string. PostgreSQL (via
@@ -117,18 +117,21 @@ export function serializeMatch(
 
 /**
  * Serialize an Article row. Accepts the raw Prisma row OR a row that has
- * been eagerly loaded with `articleCategories.category` and `articleTags.tag`
- * relations — when the relations are present, the `categoryObjects` and
- * `tagObjects` fields are populated on the response.
+ * been eagerly loaded with `articleCategories.category`, `articleTags.tag`,
+ * and `authorRef` relations — when the relations are present, the
+ * `categoryObjects`, `tagObjects`, and `authorObject` fields are populated
+ * on the response.
  *
- * The legacy `categories: string[]` (slugs) + `tags: string` (CSV) fields
- * are always populated from the legacy columns for backward compatibility.
+ * The legacy `categories: string[]` (slugs) + `tags: string` (CSV) +
+ * `author: string` fields are always populated from the legacy columns for
+ * backward compatibility.
  */
 export function serializeArticle(
   a: Prisma.ArticleGetPayload<{
     include?: {
       articleCategories?: { include: { category: true } }
       articleTags?: { include: { tag: true } }
+      authorRef?: boolean
     }
   }>,
 ): Article {
@@ -145,6 +148,10 @@ export function serializeArticle(
           .map((at: any) => at.tag)
           .filter(Boolean)
           .map((t: any) => serializeTag(t))
+      : undefined
+  const authorObject: Author | null | undefined =
+    (a as any).authorRef !== undefined
+      ? ((a as any).authorRef ? serializeAuthor((a as any).authorRef) : null)
       : undefined
 
   return {
@@ -173,6 +180,7 @@ export function serializeArticle(
     robotsFollow: a.robotsFollow,
     categoryObjects,
     tagObjects,
+    authorObject,
   }
 }
 
@@ -211,6 +219,28 @@ export function serializeTag(
     articleCount: (t as any)._count?.articles,
     createdAt: toISO(t.createdAt),
     updatedAt: toISO(t.updatedAt),
+  }
+}
+
+/** Serialize an Author row. `articleCount` is only populated when the row
+ *  was loaded with a `_count` relation. */
+export function serializeAuthor(
+  a: Prisma.AuthorGetPayload<{
+    include?: { _count?: { select: { articles: true } } }
+  }>,
+): Author {
+  return {
+    id: a.id,
+    name: a.name,
+    slug: a.slug,
+    bio: a.bio,
+    avatarUrl: a.avatarUrl,
+    role: a.role,
+    twitterHandle: a.twitterHandle,
+    websiteUrl: a.websiteUrl,
+    articleCount: (a as any)._count?.articles,
+    createdAt: toISO(a.createdAt),
+    updatedAt: toISO(a.updatedAt),
   }
 }
 

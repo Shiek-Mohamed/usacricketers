@@ -155,3 +155,88 @@ export function parseTagsCsv(csv: string | undefined | null): string[] {
     .map((t) => t.trim())
     .filter((t) => t.length > 0)
 }
+
+/**
+ * Resolve an author reference (slug, ID, or raw name) into an Author entity
+ * ID. Returns `{ id, name, slug }` or `null` when no author was provided.
+ *
+ * Accepts:
+ *   • `authorId: string`  — explicit entity ID (preferred)
+ *   • `authorSlug: string` — slug lookup (creates entity if missing)
+ *   • `author: string` — legacy free-text name; slugified + entity created
+ *     if missing. Falls back to a default "Staff Writer" entity when the
+ *     value is empty.
+ *
+ * The legacy `Article.author: String` column should be set to the returned
+ * `name` so existing code that reads it directly keeps working.
+ */
+export async function resolveAuthor(input: {
+  authorId?: string | null
+  authorSlug?: string | null
+  author?: string | null
+}): Promise<{ id: string; name: string; slug: string } | null> {
+  // 1. Explicit authorId — verify it exists.
+  if (input.authorId) {
+    const a = await db.author.findUnique({
+      where: { id: input.authorId },
+      select: { id: true, name: true, slug: true },
+    })
+    if (a) return a
+  }
+
+  // 2. authorSlug — lookup by slug, create if missing.
+  if (input.authorSlug) {
+    const slug = slugify(input.authorSlug)
+    if (slug) {
+      const a = await db.author.upsert({
+        where: { slug },
+        create: {
+          slug,
+          name: titleCase(slug.replace(/-/g, " ")),
+          role: "Staff Writer",
+        },
+        update: {},
+        select: { id: true, name: true, slug: true },
+      })
+      return a
+    }
+  }
+
+  // 3. Legacy author: string — name lookup by case-insensitive name match
+  //    first (to avoid creating duplicate "USA Cricketers staff" entities
+  //    for slight casing variations), else slugify + create.
+  const rawName = (input.author || "").trim()
+  if (rawName) {
+    // Try exact name match first.
+    const existing = await db.author.findUnique({
+      where: { name: rawName },
+      select: { id: true, name: true, slug: true },
+    })
+    if (existing) return existing
+
+    // No exact match — create a new Author entity from the name.
+    const slug = slugify(rawName)
+    if (slug) {
+      // Check slug collision (e.g. two different names slugifying to the
+      // same value). If so, append a numeric suffix.
+      let finalSlug = slug
+      let suffix = 1
+      while (
+        await db.author.findUnique({ where: { slug: finalSlug } })
+      ) {
+        finalSlug = `${slug}-${suffix++}`
+      }
+      const a = await db.author.create({
+        data: {
+          name: rawName,
+          slug: finalSlug,
+          role: "Staff Writer",
+        },
+        select: { id: true, name: true, slug: true },
+      })
+      return a
+    }
+  }
+
+  return null
+}

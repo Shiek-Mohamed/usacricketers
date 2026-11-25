@@ -8,14 +8,16 @@ import {
   resolveTagIds,
   syncArticleTaxonomy,
   parseTagsCsv,
+  resolveAuthor,
 } from "@/lib/taxonomy"
 import type { Prisma } from "@prisma/client"
 
 /** Same include clause as the list route — ensures every article response
- *  carries `categoryObjects` + `tagObjects`. */
+ *  carries `categoryObjects`, `tagObjects`, + `authorObject`. */
 const ARTICLE_INCLUDE = {
   articleCategories: { include: { category: true } },
   articleTags: { include: { tag: true } },
+  authorRef: true,
 } satisfies Prisma.ArticleInclude
 
 export async function GET(
@@ -51,11 +53,36 @@ export async function PUT(
   if (body.content !== undefined) data.content = body.content
   if (body.imageUrl !== undefined) data.imageUrl = body.imageUrl || null
   if (body.imageCaption !== undefined) data.imageCaption = body.imageCaption ?? null
-  if (body.author !== undefined) data.author = body.author
   if (body.featured !== undefined) data.featured = !!body.featured
   if (body.published !== undefined) data.published = body.published !== false
   if (body.publishedAt !== undefined) {
     data.publishedAt = body.publishedAt ? new Date(body.publishedAt) : undefined
+  }
+
+  // Author handling — accept authorId, authorSlug, or the legacy
+  // author: string. When any author field is provided, resolve to the
+  // Author entity ID + update the legacy `author: String` column in sync.
+  const authorTouched =
+    body.authorId !== undefined ||
+    body.authorSlug !== undefined ||
+    body.author !== undefined
+  if (authorTouched) {
+    const author = await resolveAuthor({
+      authorId: body.authorId,
+      authorSlug: body.authorSlug,
+      author: body.author,
+    })
+    if (author) {
+      // Use the relation connect — Prisma sets the FK column automatically.
+      // Don't ALSO set `data.authorId` — Prisma forbids setting both the
+      // FK column and the relation in the same update.
+      data.authorRef = { connect: { id: author.id } }
+      data.author = author.name
+    } else {
+      // Author explicitly cleared (e.g. empty author string).
+      data.authorRef = { disconnect: true }
+      data.author = body.author || "USA Cricketers staff"
+    }
   }
 
   // Category handling — accept `categories: string[]` or `category: string`
@@ -141,10 +168,12 @@ export async function PUT(
     cacheDelPrefix("articles:list:")
     cacheDelPrefix("categories:list:")
     cacheDelPrefix("tags:list:")
+    cacheDelPrefix("authors:list:")
     return NextResponse.json(serializeArticle(refreshed ?? article))
   }
 
   cacheDelPrefix("articles:list:")
+  if (authorTouched) cacheDelPrefix("authors:list:")
   return NextResponse.json(serializeArticle(article))
 }
 
@@ -157,7 +186,8 @@ export async function DELETE(
   if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   try {
     // Join rows cascade-delete with the article (onDelete: Cascade), so we
-    // only need to delete the article itself.
+    // only need to delete the article itself. authorId is SetNull so the
+    // Author entity is preserved.
     await db.article.delete({ where: { id } })
   } catch {
     return NextResponse.json({ error: "Not found" }, { status: 404 })
@@ -165,5 +195,6 @@ export async function DELETE(
   cacheDelPrefix("articles:list:")
   cacheDelPrefix("categories:list:")
   cacheDelPrefix("tags:list:")
+  cacheDelPrefix("authors:list:")
   return NextResponse.json({ ok: true })
 }

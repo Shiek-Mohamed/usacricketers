@@ -121,6 +121,10 @@ export interface Article {
   // `categoryObjects` carries the full entity for rendering archive links.
   categoryObjects?: Category[]
   tagObjects?: Tag[]
+  // ─── Author entity (resolved from authorId FK) ─────────────────────────
+  // `author` above (string) is kept for backward compat; `authorObject`
+  // carries the full entity for rendering the byline + profile link.
+  authorObject?: Author | null
 }
 
 /** A category entity. `parent` is omitted in the API response — use the
@@ -144,6 +148,22 @@ export interface Tag {
   name: string
   slug: string
   description: string
+  articleCount?: number // only populated when the API is asked for counts
+  createdAt: string
+  updatedAt: string
+}
+
+/** An author / contributor entity. Each author has an indexable profile
+ *  page at /authors/[slug]. */
+export interface Author {
+  id: string
+  name: string
+  slug: string
+  bio: string
+  avatarUrl: string | null
+  role: string
+  twitterHandle: string | null
+  websiteUrl: string | null
   articleCount?: number // only populated when the API is asked for counts
   createdAt: string
   updatedAt: string

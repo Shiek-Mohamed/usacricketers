@@ -263,8 +263,24 @@ export const api = {
       ogImageArticle?: string | null
       canonicalUrl?: string | null
       robotsIndex?: boolean
+      categorySlugs?: string[]
+      tagSlugs?: string[]
     }) =>
       postJSON<SeoAnalysisResult>("/api/seo/analyze", body),
+    /** Generate a branded OG/social share card via the AI image generator +
+     *  sharp text composite. Takes ~10-20s. Admin-only.
+     *  If articleId is provided, updates the article's ogImageArticle field. */
+    generateOgImage: (body: {
+      articleId?: string
+      title: string
+      slug?: string
+      category?: string
+      focusKeyword?: string
+    }) =>
+      postJSON<{ url: string; prompt: string; articleId?: string }>(
+        "/api/seo/generate-og-image",
+        body,
+      ),
     /** Get the global SEO settings (public). */
     getSettings: () => fetch("/api/seo/settings").then(jsonOrThrow<SeoSettings>),
     /** Save the global SEO settings (admin-only). Pass a partial object —

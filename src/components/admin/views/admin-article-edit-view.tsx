@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
-import { ArrowLeft, Save, Search, Gauge, X, Plus } from "lucide-react"
+import { ArrowLeft, Save, Search, Gauge, X, Plus, Sparkles, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import type { Article, SeoAnalysisResult } from "@/lib/types"
 import { TITLE_MAX, TITLE_MIN, DESC_MAX, DESC_MIN, scoreColor, scoreLabel } from "@/lib/seo"
@@ -187,6 +187,9 @@ export function AdminArticleEditView() {
   // yet (no title + no content) to avoid noisy initial analysis.
   const [analysis, setAnalysis] = useState<SeoAnalysisResult | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
+  // OG image generation state — the "Generate social card" button calls the
+  // AI image generator + sharp text composite. Takes ~10-20s.
+  const [generatingOg, setGeneratingOg] = useState(false)
   useEffect(() => {
     if (!form.title && !form.content) {
       setAnalysis(null)
@@ -237,6 +240,38 @@ export function AdminArticleEditView() {
     form.categories,
     form.tags,
   ])
+
+  // ─── OG image generation ────────────────────────────────────────────────
+  // Calls the AI image generator + sharp text composite to produce a branded
+  // 1344×768 social share card. The generated image is saved to
+  // /uploads/og-{slug}.png and the form's ogImageUrl field is updated.
+  async function handleGenerateOg() {
+    if (!form.title.trim()) {
+      toast.error("Add a title first — it's rendered on the social card")
+      return
+    }
+    setGeneratingOg(true)
+    try {
+      const slug = form.slug || slugify(form.title)
+      const result = await api.seo.generateOgImage({
+        title: form.title,
+        slug,
+        category: form.categories[0],
+        focusKeyword: form.focusKeyword || undefined,
+        // If editing an existing article, pass the articleId so the API
+        // also persists the ogImageArticle field to the DB.
+        articleId: (!isCreate && id) ? id : undefined,
+      })
+      setForm((f) => ({ ...f, ogImageUrl: result.url }))
+      toast.success("Social card generated", {
+        description: "Saved to /uploads/og-" + slug + ".png",
+      })
+    } catch (e) {
+      toast.error("Failed to generate social card", { description: String(e) })
+    } finally {
+      setGeneratingOg(false)
+    }
+  }
 
   async function handleSubmit() {
     if (!form.title.trim()) {
@@ -789,9 +824,9 @@ export function AdminArticleEditView() {
                 </p>
               </div>
 
-              {/* OG image */}
+              {/* OG image + Generate social card button */}
               <div className="grid gap-1.5">
-                <Label htmlFor="ogImageUrl">Social Share Image (optional)</Label>
+                <Label htmlFor="ogImageUrl">Social Share Image</Label>
                 <Input
                   id="ogImageUrl"
                   value={form.ogImageUrl}
@@ -802,7 +837,38 @@ export function AdminArticleEditView() {
                 />
                 <p className="text-xs text-muted-foreground">
                   Override the OG/Twitter share image. Falls back to the hero image.
+                  Generate a branded social card with the article title + site name.
                 </p>
+                {/* Generate button + preview */}
+                <div className="flex flex-wrap items-center gap-3 mt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleGenerateOg}
+                    disabled={generatingOg || !form.title.trim()}
+                    className="gap-1.5"
+                  >
+                    {generatingOg ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Generating… (~15s)
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Generate social card
+                      </>
+                    )}
+                  </Button>
+                  {form.ogImageUrl && (
+                    <img
+                      src={form.ogImageUrl}
+                      alt="OG image preview"
+                      className="h-16 w-[112px] rounded border object-cover"
+                    />
+                  )}
+                </div>
               </div>
 
               {/* Robots index/follow */}

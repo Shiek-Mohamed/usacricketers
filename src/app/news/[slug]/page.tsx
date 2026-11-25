@@ -21,8 +21,16 @@ export const dynamic = "force-dynamic"
  * `serializeArticle` can safely call `.toISOString()` on them.
  */
 async function fetchArticleBySlug(slug: string) {
+  // The include clause eager-loads the category/tag join-table relations +
+  // the author relation, so serializeArticle() can populate `categoryObjects`,
+  // `tagObjects`, + `authorObject` for the renderer (links to archives).
+  const include = {
+    articleCategories: { include: { category: true } },
+    articleTags: { include: { tag: true } },
+    authorRef: true,
+  } satisfies Prisma.ArticleInclude
   try {
-    const article = await db.article.findUnique({ where: { slug } })
+    const article = await db.article.findUnique({ where: { slug }, include })
     return article
   } catch (err) {
     console.warn("[news/[slug]] findUnique failed, trying raw SQL:", err)
@@ -56,6 +64,10 @@ async function fetchArticleBySlug(slug: string) {
       const toDate = (v: Date | number | string): Date =>
         v instanceof Date ? v : new Date(typeof v === "number" ? v : Date.parse(v))
 
+      // The raw-SQL fallback returns a plain row without the join-table
+      // includes. Cast to the typed payload WITHOUT the include — the
+      // serializer will just omit `categoryObjects`/`tagObjects`/`authorObject`
+      // and the renderer falls back to the legacy columns.
       return {
         ...row,
         featured: !!row.featured,
@@ -174,9 +186,15 @@ export default async function ArticlePage({
   // in try/catch for the same DateTime-bug reason — if the findMany fails we
   // just render the page without a "Read Next" section.
   //
-  // We select all columns (no `select:` clause) so the rows match the full
-  // Prisma Article shape that `serializeArticle` expects.
-  let relatedRows: Array<Prisma.ArticleGetPayload<Record<string, never>>> = []
+  // We eager-load the same relations as the main article so the related
+  // cards render with category/tag/author chips + links.
+  let relatedRows: Array<Prisma.ArticleGetPayload<{
+    include: {
+      articleCategories: { include: { category: true } }
+      articleTags: { include: { tag: true } }
+      authorRef: true
+    }
+  }>> = []
   try {
     relatedRows = await db.article.findMany({
       where: {
@@ -187,6 +205,11 @@ export default async function ArticlePage({
       },
       orderBy: { publishedAt: "desc" },
       take: 4,
+      include: {
+        articleCategories: { include: { category: true } },
+        articleTags: { include: { tag: true } },
+        authorRef: true,
+      },
     })
   } catch (err) {
     console.warn("[news/[slug]] related findMany failed:", err)

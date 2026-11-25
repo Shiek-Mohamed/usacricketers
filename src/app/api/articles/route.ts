@@ -4,11 +4,25 @@ import { serializeArticle } from "@/lib/serialize"
 import { cacheWrap, cacheDelPrefix } from "@/lib/cache"
 import { rateLimit } from "@/lib/rate-limit"
 import { requireSiteAdmin } from "@/lib/scorer-auth"
+import {
+  resolveCategoryIds,
+  resolveTagIds,
+  syncArticleTaxonomy,
+  parseTagsCsv,
+  slugify as taxonomySlugify,
+} from "@/lib/taxonomy"
 import type { Prisma } from "@prisma/client"
 
 const DEFAULT_PAGE_SIZE = 20
 const MAX_PAGE_SIZE = 100
 const LIST_TTL = 10_000 // 10s — short so fresh posts appear quickly
+
+/** Shared include clause so every serializer call sees the join-table
+ *  relations and populates `categoryObjects` / `tagObjects`. */
+const ARTICLE_INCLUDE = {
+  articleCategories: { include: { category: true } },
+  articleTags: { include: { tag: true } },
+} satisfies Prisma.ArticleInclude
 
 function parsePagination(req: NextRequest) {
   const { searchParams } = new URL(req.url)
@@ -33,7 +47,10 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const slug = searchParams.get("slug")
   if (slug) {
-    const article = await db.article.findUnique({ where: { slug } })
+    const article = await db.article.findUnique({
+      where: { slug },
+      include: ARTICLE_INCLUDE,
+    })
     if (!article)
       return NextResponse.json({ error: "Not found" }, { status: 404 })
     const res = NextResponse.json(serializeArticle(article))
@@ -46,21 +63,35 @@ export async function GET(req: NextRequest) {
 
   const { page, pageSize, category, featured, q, tag } = parsePagination(req)
 
-  // Category filtering is now array-aware: an article's `category` column
-  // holds a JSON-array string (e.g. ["feature","interview"]); we filter
-  // where the parsed array includes the requested category.
+  // Filtering by category or tag uses the join tables when the value looks
+  // like a slug (no spaces / commas). For legacy callers passing a display
+  // name, fall back to the legacy substring match on the JSON/CSV column.
   const where: Prisma.ArticleWhereInput = {
     published: true,
     publishedAt: { lte: new Date() },
   }
   if (category) {
-    where.category = { contains: category }
+    const catSlug = taxonomySlugify(category)
+    if (catSlug && catSlug === category) {
+      // Slug — use the join table for an exact match.
+      where.articleCategories = {
+        some: { category: { slug: catSlug } },
+      }
+    } else {
+      // Legacy display-name substring match.
+      where.category = { contains: category }
+    }
   }
   if (featured) where.featured = true
   if (tag) {
-    // Tags are stored as a comma-separated string. Match articles whose
-    // tags field contains the requested tag (case-insensitive via contains).
-    where.tags = { contains: tag }
+    const tagSlug = taxonomySlugify(tag)
+    if (tagSlug && tagSlug === tag) {
+      where.articleTags = {
+        some: { tag: { slug: tagSlug } },
+      }
+    } else {
+      where.tags = { contains: tag }
+    }
   }
   if (q) {
     where.OR = [
@@ -80,6 +111,7 @@ export async function GET(req: NextRequest) {
         orderBy: { publishedAt: "desc" },
         skip: (page - 1) * pageSize,
         take: pageSize,
+        include: ARTICLE_INCLUDE,
       }),
       db.article.count({ where }),
     ])
@@ -104,7 +136,29 @@ export async function POST(req: NextRequest) {
   const admin = requireSiteAdmin(req)
   if (!admin) return NextResponse.json({ error: "unauthorized" }, { status: 401 })
   const body = await req.json()
-  const slug = body.slug || slugify(body.title)
+  const slug = body.slug || taxonomySlugify(body.title)
+
+  // Normalize incoming categories + tags. Accept both the new array shape
+  // (`tags: string[]` of slugs/names) and the legacy shapes:
+  //   • categories: string[] (slugs) — same as before
+  //   • category: string       — single slug, wrapped to [string]
+  //   • tags: string           — CSV string, split into string[]
+  //   • tags: string[]         — already-array shape (new)
+  const incomingCategories: string[] = Array.isArray(body.categories)
+    ? body.categories
+    : body.category
+      ? [body.category]
+      : ["news"]
+  const incomingTags: string[] = Array.isArray(body.tags)
+    ? body.tags
+    : typeof body.tags === "string"
+      ? parseTagsCsv(body.tags)
+      : []
+
+  // Resolve to entity IDs (creates Category/Tag entities on the fly).
+  const { ids: categoryIds, slugs: categorySlugs } = await resolveCategoryIds(incomingCategories)
+  const { ids: tagIds, slugs: tagSlugs } = await resolveTagIds(incomingTags)
+
   const article = await db.article.create({
     data: {
       title: body.title,
@@ -113,13 +167,10 @@ export async function POST(req: NextRequest) {
       content: body.content || "",
       imageUrl: body.imageUrl || null,
       imageCaption: body.imageCaption || null,
-      category: JSON.stringify(
-        Array.isArray(body.categories) && body.categories.length > 0
-          ? body.categories
-          : (body.category ? [body.category] : ["news"])
-      ),
+      // Legacy columns kept in sync — slug array JSON + CSV string.
+      category: JSON.stringify(categorySlugs.length > 0 ? categorySlugs : ["news"]),
       author: body.author || "USA Cricketers staff",
-      tags: body.tags || "",
+      tags: tagSlugs.join(", "),
       featured: !!body.featured,
       published: body.published !== false,
       publishedAt: body.publishedAt ? new Date(body.publishedAt) : new Date(),
@@ -132,16 +183,22 @@ export async function POST(req: NextRequest) {
       robotsIndex: body.robotsIndex !== false,
       robotsFollow: body.robotsFollow !== false,
     },
+    include: ARTICLE_INCLUDE,
   })
+
+  // Write the join-table rows. Done after the create so we have the article ID.
+  await syncArticleTaxonomy(article.id, categoryIds, tagIds)
+
+  // Re-fetch with the joins populated so the response includes
+  // `categoryObjects` + `tagObjects`.
+  const withTaxonomy = await db.article.findUnique({
+    where: { id: article.id },
+    include: ARTICLE_INCLUDE,
+  })
+
   // Invalidate cached list pages so the new post appears immediately.
   cacheDelPrefix("articles:list:")
-  return NextResponse.json(serializeArticle(article), { status: 201 })
-}
-
-function slugify(text: string) {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "")
-    .slice(0, 80)
+  cacheDelPrefix("categories:list:")
+  cacheDelPrefix("tags:list:")
+  return NextResponse.json(serializeArticle(withTaxonomy ?? article), { status: 201 })
 }

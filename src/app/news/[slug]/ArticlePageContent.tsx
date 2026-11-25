@@ -237,12 +237,38 @@ export function ArticlePageContent({
   related: Article[]
 }) {
   const readTime = estimateReadTime(article.content)
-  const tags = article.tags
-    ? article.tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean)
-    : []
+
+  // Resolve category + tag entities for linking. Prefer the join-table
+  // entities (categoryObjects/tagObjects) when present — they carry the
+  // correct slug + display name. Fall back to the legacy columns when the
+  // article was loaded without the include (e.g. older cached responses).
+  const categoryChips: { name: string; slug: string }[] =
+    article.categoryObjects && article.categoryObjects.length > 0
+      ? article.categoryObjects.map((c) => ({ name: c.name, slug: c.slug }))
+      : article.categories
+          .filter((c) => c)
+          .map((slug) => ({
+            slug,
+            name: slug.charAt(0).toUpperCase() + slug.slice(1),
+          }))
+  const tagChips: { name: string; slug: string }[] =
+    article.tagObjects && article.tagObjects.length > 0
+      ? article.tagObjects.map((t) => ({ name: t.name, slug: t.slug }))
+      : article.tags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((name) => ({
+            name,
+            slug: name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/(^-|-$)/g, ""),
+          }))
+
+  // Primary category = first one (for the top Badge). Falls back to the
+  // first category slug when no entities are loaded.
+  const primaryCategory = categoryChips[0]
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -258,9 +284,13 @@ export function ArticlePageContent({
                 <article className="space-y-4">
                   {/* Hero header + large image render full-width above the sidebar */}
                   <header className="space-y-3">
-                    <Badge className="bg-primary text-primary-foreground">
-                      {article.categories[0]}
-                    </Badge>
+                    {primaryCategory && (
+                      <a href={`/news/category/${primaryCategory.slug}`}>
+                        <Badge className="bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer">
+                          {primaryCategory.name}
+                        </Badge>
+                      </a>
+                    )}
                     <h1 className="text-2xl font-bold leading-tight sm:text-3xl">
                       {article.title}
                     </h1>
@@ -315,16 +345,32 @@ export function ArticlePageContent({
                 <ArticleMarkdown content={article.content} />
               </div>
 
-              {/* Tags — clickable, link to the news view filtered by tag */}
-              {tags.length > 0 && (
+              {/* Tags — clickable, link to the indexable tag archive page */}
+              {tagChips.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 border-t pt-4">
                   <span className="text-xs font-semibold text-muted-foreground">
                     Tags:
                   </span>
-                  {tags.map((t) => (
-                    <a key={t} href={`/?view=news&tag=${encodeURIComponent(t)}`}>
+                  {tagChips.map((t) => (
+                    <a key={t.slug} href={`/news/tag/${t.slug}`}>
                       <Badge variant="secondary" className="cursor-pointer transition-colors hover:bg-emerald-100 hover:text-emerald-700 dark:hover:bg-emerald-900/40 dark:hover:text-emerald-400">
-                        {t}
+                        {t.name}
+                      </Badge>
+                    </a>
+                  ))}
+                </div>
+              )}
+
+              {/* Categories — full list of this article's categories, linked */}
+              {categoryChips.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    Categories:
+                  </span>
+                  {categoryChips.map((c) => (
+                    <a key={c.slug} href={`/news/category/${c.slug}`}>
+                      <Badge variant="outline" className="cursor-pointer transition-colors hover:bg-accent capitalize">
+                        {c.name}
                       </Badge>
                     </a>
                   ))}

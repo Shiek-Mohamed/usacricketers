@@ -116,6 +116,37 @@ export interface Article {
   ogImageArticle?: string | null
   robotsIndex: boolean
   robotsFollow: boolean
+  // ─── Taxonomy entities (resolved from join tables) ─────────────────────
+  // `categories` above (string[] of slugs) is kept for backward compat;
+  // `categoryObjects` carries the full entity for rendering archive links.
+  categoryObjects?: Category[]
+  tagObjects?: Tag[]
+}
+
+/** A category entity. `parent` is omitted in the API response — use the
+ *  flat `parentId` for hierarchy lookups. */
+export interface Category {
+  id: string
+  name: string
+  slug: string
+  description: string
+  color: string
+  parentId: string | null
+  order: number
+  articleCount?: number // only populated when the API is asked for counts
+  createdAt: string
+  updatedAt: string
+}
+
+/** A tag entity. */
+export interface Tag {
+  id: string
+  name: string
+  slug: string
+  description: string
+  articleCount?: number // only populated when the API is asked for counts
+  createdAt: string
+  updatedAt: string
 }
 
 export interface Team {

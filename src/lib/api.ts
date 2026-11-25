@@ -1,6 +1,6 @@
 "use client"
 
-import type { Article, Banner, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Team, Video } from "./types"
+import type { Article, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
 
 async function jsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`Request failed: ${res.status}`)
@@ -292,5 +292,40 @@ export const api = {
       }>,
     ) => putJSON<Redirect>(`/api/seo/redirects/${id}`, data),
     removeRedirect: (id: string) => delJSON(`/api/seo/redirects/${id}`),
+  },
+  // ─── Taxonomy (categories + tags) ─────────────────────────────────────
+  categories: {
+    /** List all categories. Pass `withCounts=true` to include article counts. */
+    list: (withCounts = false) =>
+      fetch(`/api/categories${withCounts ? "?withCounts=true" : ""}`).then(
+        jsonOrThrow<Category[]>,
+      ),
+    get: (id: string) =>
+      fetch(`/api/categories/${id}`).then(jsonOrThrow<Category>),
+    create: (data: Partial<Category> & { name: string }) =>
+      postJSON<Category>("/api/categories", data),
+    update: (id: string, data: Partial<Category>) =>
+      putJSON<Category>(`/api/categories/${id}`, data),
+    remove: (id: string) => delJSON(`/api/categories/${id}`),
+  },
+  tags: {
+    /** List tags. Pass `withCounts=true` for article counts; `q` to filter;
+     *  `limit` to cap results; `minCount` (requires withCounts) to filter
+     *  out rarely-used tags. */
+    list: (params?: { withCounts?: boolean; q?: string; limit?: number; minCount?: number }) => {
+      const qs = new URLSearchParams()
+      if (params?.withCounts) qs.set("withCounts", "true")
+      if (params?.q) qs.set("q", params.q)
+      if (params?.limit) qs.set("limit", String(params.limit))
+      if (params?.minCount) qs.set("minCount", String(params.minCount))
+      const q = qs.toString()
+      return fetch(`/api/tags${q ? `?${q}` : ""}`).then(jsonOrThrow<Tag[]>)
+    },
+    get: (id: string) => fetch(`/api/tags/${id}`).then(jsonOrThrow<Tag>),
+    create: (data: Partial<Tag> & { name: string }) =>
+      postJSON<Tag>("/api/tags", data),
+    update: (id: string, data: Partial<Tag>) =>
+      putJSON<Tag>(`/api/tags/${id}`, data),
+    remove: (id: string) => delJSON(`/api/tags/${id}`),
   },
 }

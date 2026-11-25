@@ -46,6 +46,74 @@ model Article {
   @@index([published, publishedAt])
   @@index([featured, publishedAt])
   @@index([robotsIndex])
+  // Join-table relations — categories + tags are now proper entities.
+  // Legacy `category` (JSON-array string) + `tags` (CSV string) columns are
+  // kept in sync on save so existing code that reads them directly keeps
+  // working, but the canonical source of truth is the join tables.
+  articleCategories ArticleCategory[]
+  articleTags       ArticleTag[]
+}
+
+/// A category (e.g. "news", "feature", "interview"). Categories can be
+/// hierarchical via the self-referencing `parentId` (a null parent = top
+/// level). Each category has an indexable archive at /news/category/[slug].
+model Category {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String   @default("")
+  color       String   @default("#1e2a5e")
+  parentId    String?
+  parent      Category?  @relation("CategoryChildren", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Category[] @relation("CategoryChildren")
+  order       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  articles    ArticleCategory[]
+
+  @@index([parentId])
+  @@index([order])
+}
+
+/// A free-form tag (e.g. "india", "virat-kohli", "t20-world-cup"). Unlike
+/// categories, tags are flat (no hierarchy) and unlimited — editors can
+/// create them on-the-fly from the article editor. Each tag has an
+/// indexable archive at /news/tag/[slug].
+model Tag {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  slug        String   @unique
+  description String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  articles    ArticleTag[]
+
+  @@index([name])
+}
+
+/// Join: article ↔ category. Unique on (articleId, categoryId) so an
+/// article can't be in the same category twice.
+model ArticleCategory {
+  articleId  String
+  categoryId String
+  article    Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([articleId, categoryId])
+  @@index([categoryId])
+}
+
+/// Join: article ↔ tag. Unique on (articleId, tagId).
+model ArticleTag {
+  articleId String
+  tagId     String
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([articleId, tagId])
+  @@index([tagId])
 }
 
 /// Site-wide key/value store — used by the SEO Studio for global SEO settings:

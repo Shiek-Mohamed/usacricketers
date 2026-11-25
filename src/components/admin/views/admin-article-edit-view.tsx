@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useAppStore } from "@/lib/store"
-import { useArticle } from "@/lib/use-data"
+import { useArticle, useCategories } from "@/lib/use-data"
 import { api } from "@/lib/api"
 import { AdminShell } from "@/components/admin/admin-shell"
 import { MarkdownEditor } from "@/components/admin/markdown-editor"
@@ -18,12 +18,14 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
-import { ArrowLeft, Save, Search, Gauge } from "lucide-react"
+import { ArrowLeft, Save, Search, Gauge, X, Plus } from "lucide-react"
 import { toast } from "sonner"
 import type { Article, SeoAnalysisResult } from "@/lib/types"
 import { TITLE_MAX, TITLE_MIN, DESC_MAX, DESC_MIN, scoreColor, scoreLabel } from "@/lib/seo"
 
-const CATEGORIES = ["news", "feature", "analysis", "interview", "opinion"] as const
+// Default categories shown when the /api/categories list hasn't loaded yet
+// or fails to load. The actual editor uses the dynamic list from the DB.
+const FALLBACK_CATEGORIES = ["news", "feature", "analysis", "interview", "opinion"] as const
 
 interface ArticleFormState {
   title: string
@@ -34,7 +36,7 @@ interface ArticleFormState {
   imageCaption: string
   categories: string[]
   author: string
-  tags: string
+  tags: string[] // array of tag names/slugs — sent to API which resolves to Tag entities
   featured: boolean
   published: boolean
   publishedAt: string
@@ -58,7 +60,7 @@ function emptyForm(): ArticleFormState {
     imageCaption: "",
     categories: ["news"],
     author: "",
-    tags: "",
+    tags: [],
     featured: false,
     published: true,
     publishedAt: new Date().toISOString().slice(0, 16),
@@ -70,6 +72,14 @@ function emptyForm(): ArticleFormState {
     robotsIndex: true,
     robotsFollow: true,
   }
+}
+
+/** Split a legacy CSV tags string into a string[] of trimmed values.
+ *  Used when populating the form from an existing article whose `tags`
+ *  field is still a CSV string (from before the taxonomy upgrade). */
+function splitTagsCsv(csv: string): string[] {
+  if (!csv) return []
+  return csv.split(",").map((t) => t.trim()).filter((t) => t.length > 0)
 }
 
 function slugify(t: string) {
@@ -96,6 +106,15 @@ export function AdminArticleEditView() {
   const isCreate = !id || id === "new"
   const { data: existing, loading } = useArticle(isCreate ? null : id)
 
+  // Dynamic categories list — replaces the hardcoded CATEGORIES const.
+  // Falls back to FALLBACK_CATEGORIES while loading or on error so the
+  // editor is always usable.
+  const { data: categoriesData } = useCategories(false)
+  const categorySlugs: string[] =
+    categoriesData && categoriesData.length > 0
+      ? categoriesData.map((c) => c.slug)
+      : [...FALLBACK_CATEGORIES]
+
   const [form, setForm] = useState<ArticleFormState>(emptyForm())
   const [saving, setSaving] = useState(false)
   const [hydrated, setHydrated] = useState(false)
@@ -108,6 +127,23 @@ export function AdminArticleEditView() {
       return
     }
     if (existing) {
+      // Prefer tag entities from the join table (tagObjects); fall back to
+      // splitting the legacy CSV column. Either way, the form's `tags` is
+      // now a string[] — the chips input consumes that shape.
+      const tagNames: string[] =
+        existing.tagObjects && existing.tagObjects.length > 0
+          ? existing.tagObjects.map((t) => t.name)
+          : splitTagsCsv(existing.tags)
+
+      // Prefer category entities (categoryObjects); fall back to the legacy
+      // `categories` string[] of slugs.
+      const catSlugs: string[] =
+        existing.categoryObjects && existing.categoryObjects.length > 0
+          ? existing.categoryObjects.map((c) => c.slug)
+          : existing.categories.length > 0
+            ? existing.categories
+            : ["news"]
+
       setForm({
         title: existing.title,
         slug: existing.slug,
@@ -115,9 +151,9 @@ export function AdminArticleEditView() {
         content: existing.content,
         imageUrl: existing.imageUrl || "",
         imageCaption: existing.imageCaption || "",
-        categories: existing.categories.length > 0 ? [...existing.categories] : ["news"],
+        categories: catSlugs,
         author: existing.author,
-        tags: existing.tags,
+        tags: tagNames,
         featured: existing.featured,
         published: existing.published,
         publishedAt: toLocalInput(existing.publishedAt),
@@ -326,16 +362,21 @@ export function AdminArticleEditView() {
               <Label>Categories</Label>
               <p className="text-xs text-muted-foreground">
                 Select all that apply — the post appears in each selected
-                category&apos;s listing.
+                category&apos;s archive at{" "}
+                <code className="font-mono text-[10px]">/news/category/&lt;slug&gt;</code>.
               </p>
-              <div className="flex flex-wrap gap-2 rounded-md border bg-card p-2.5">
-                {CATEGORIES.map((c) => {
+              <div className="flex flex-wrap gap-2 rounded-md border bg-card p-2.5 max-h-[140px] overflow-y-auto [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border">
+                {categorySlugs.map((c) => {
                   const checked = form.categories.includes(c)
+                  // Look up the display name from the loaded Category entities;
+                  // fall back to capitalizing the slug.
+                  const catObj = categoriesData?.find((x) => x.slug === c)
+                  const label = catObj?.name || c.charAt(0).toUpperCase() + c.slice(1)
                   return (
                     <label
                       key={c}
                       className={cn(
-                        "flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium capitalize transition-colors",
+                        "flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
                         checked
                           ? "border-primary bg-primary/10 text-primary"
                           : "text-muted-foreground hover:bg-accent"
@@ -352,11 +393,64 @@ export function AdminArticleEditView() {
                           }))
                         }
                       />
-                      {c}
+                      {label}
                     </label>
                   )
                 })}
+                {/* Show any categories the article has that aren't in the
+                    loaded list (e.g. created inline on a previous save and
+                    the list cache hasn't refreshed yet). */}
+                {form.categories
+                  .filter((c) => !categorySlugs.includes(c))
+                  .map((c) => {
+                    const checked = true
+                    return (
+                      <label
+                        key={c}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-md border border-primary bg-primary/10 text-primary px-2.5 py-1.5 text-xs font-medium capitalize"
+                      >
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={() =>
+                            setForm((f) => ({
+                              ...f,
+                              categories: f.categories.filter((x) => x !== c),
+                            }))
+                          }
+                        />
+                        {c}
+                      </label>
+                    )
+                  })}
               </div>
+              {/* Inline "Add new category" — type a name, press Enter, it
+                  gets added to the form state. The Category entity is
+                  created on save by the API's resolveCategoryIds(). */}
+              <form
+                className="flex gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const v = (e.currentTarget.elements.namedItem("newcat") as HTMLInputElement).value.trim()
+                  if (!v) return
+                  const slug = slugify(v)
+                  if (!slug) return
+                  if (form.categories.includes(slug)) {
+                    toast.error("Category already selected")
+                    return
+                  }
+                  setForm((f) => ({ ...f, categories: [...f.categories, slug] }))
+                  ;(e.currentTarget.elements.namedItem("newcat") as HTMLInputElement).value = ""
+                }}
+              >
+                <Input
+                  name="newcat"
+                  placeholder="Add new category…"
+                  className="text-xs h-8"
+                />
+                <Button type="submit" size="sm" variant="outline" className="h-8 px-2">
+                  <Plus className="h-3.5 w-3.5" /> Add
+                </Button>
+              </form>
               {form.categories.length === 0 && (
                 <p className="text-xs text-red-600">
                   Pick at least one category.
@@ -379,15 +473,76 @@ export function AdminArticleEditView() {
           {/* Tags + Published At */}
           <div className="grid md:grid-cols-2 gap-4">
             <div className="grid gap-1.5">
-              <Label htmlFor="tags">Tags (comma-separated)</Label>
-              <Input
-                id="tags"
-                value={form.tags}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, tags: e.target.value }))
-                }
-                placeholder="india, odi, kohli"
-              />
+              <Label htmlFor="tags">Tags</Label>
+              <p className="text-xs text-muted-foreground">
+                Type a tag + press Enter or comma — each tag becomes an
+                indexable archive at{" "}
+                <code className="font-mono text-[10px]">/news/tag/&lt;slug&gt;</code>.
+              </p>
+              {/* Chips input — shows existing tags as removable chips, plus a
+                  text input for adding new ones. Tags are auto-slugified on
+                  save by the API. */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-card p-2 min-h-[44px] focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1">
+                {form.tags.map((t, i) => (
+                  <span
+                    key={i}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-inset ring-emerald-200"
+                  >
+                    {t}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((f) => ({ ...f, tags: f.tags.filter((_, idx) => idx !== i) }))
+                      }
+                      className="ml-0.5 rounded-full p-0.5 hover:bg-emerald-200"
+                      aria-label={`Remove tag ${t}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  type="text"
+                  placeholder={form.tags.length === 0 ? "india, t20-world-cup, virat-kohli" : "Add another…"}
+                  className="flex-1 min-w-[140px] bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === ",") {
+                      e.preventDefault()
+                      const v = (e.target as HTMLInputElement).value.trim().replace(/,$/, "")
+                      if (!v) return
+                      // De-dup by slug — don't add "Kohli" if "kohli" already exists.
+                      const newSlug = slugify(v)
+                      if (form.tags.some((t) => slugify(t) === newSlug)) {
+                        ;(e.target as HTMLInputElement).value = ""
+                        return
+                      }
+                      setForm((f) => ({ ...f, tags: [...f.tags, v] }))
+                      ;(e.target as HTMLInputElement).value = ""
+                    } else if (e.key === "Backspace" && (e.target as HTMLInputElement).value === "") {
+                      // Backspace on empty input removes the last chip.
+                      setForm((f) => ({ ...f, tags: f.tags.slice(0, -1) }))
+                    }
+                  }}
+                  onBlur={(e) => {
+                    // On blur, commit any in-progress text as a tag.
+                    const v = e.target.value.trim()
+                    if (!v) return
+                    const newSlug = slugify(v)
+                    if (form.tags.some((t) => slugify(t) === newSlug)) {
+                      e.target.value = ""
+                      return
+                    }
+                    setForm((f) => ({ ...f, tags: [...f.tags, v] }))
+                    e.target.value = ""
+                  }}
+                />
+              </div>
+              {form.tags.length > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {form.tags.length} tag{form.tags.length === 1 ? "" : "s"} ·{" "}
+                  {form.tags.map((t) => slugify(t)).join(", ")}
+                </p>
+              )}
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="publishedAt">Published At</Label>

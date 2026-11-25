@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { api } from "./api"
-import type { Article, Banner, Gallery, Match, PaginatedArticles, Player, Series, SidebarBlock, Team, Video } from "./types"
+import type { Article, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
 
 interface FetchState<T> {
   data: T | null
@@ -102,3 +102,17 @@ export function useAllData() {
 // Banners — admin view fetches ALL (drafts + expired), public slots fetch by
 // placement (the BannerSlot component calls api.banners.list directly).
 export const useBannersAll = () => useFetch<Banner[]>(() => api.banners.listAll())
+
+// ─── Taxonomy hooks ────────────────────────────────────────────────────
+/** List all categories. Pass `withCounts=true` to include article counts
+ *  (used by the SEO Studio dashboard + admin Taxonomy view). */
+export const useCategories = (withCounts = false) =>
+  useFetch<Category[]>(() => api.categories.list(withCounts), [withCounts])
+/** List tags with optional filters. */
+export const useTags = (params?: { withCounts?: boolean; q?: string; limit?: number; minCount?: number }) =>
+  useFetch<Tag[]>(() => api.tags.list(params), [
+    params?.withCounts,
+    params?.q,
+    params?.limit,
+    params?.minCount,
+  ])

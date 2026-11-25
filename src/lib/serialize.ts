@@ -1,5 +1,5 @@
 import { parseBattingStats, parseBowlingStats, parseCategories, parsePowerPlayOvers, parseScorecard } from "./types"
-import type { Article, Banner, Gallery, LeagueAdmin, Match, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Team, Video } from "./types"
+import type { Article, Banner, Category, Gallery, LeagueAdmin, Match, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Tag, Team, Video } from "./types"
 import type { Prisma } from "@prisma/client"
 
 /** Safely convert a Prisma DateTime field to ISO string. PostgreSQL (via
@@ -115,7 +115,38 @@ export function serializeMatch(
   }
 }
 
-export function serializeArticle(a: Prisma.ArticleGetPayload<Record<string, never>>): Article {
+/**
+ * Serialize an Article row. Accepts the raw Prisma row OR a row that has
+ * been eagerly loaded with `articleCategories.category` and `articleTags.tag`
+ * relations — when the relations are present, the `categoryObjects` and
+ * `tagObjects` fields are populated on the response.
+ *
+ * The legacy `categories: string[]` (slugs) + `tags: string` (CSV) fields
+ * are always populated from the legacy columns for backward compatibility.
+ */
+export function serializeArticle(
+  a: Prisma.ArticleGetPayload<{
+    include?: {
+      articleCategories?: { include: { category: true } }
+      articleTags?: { include: { tag: true } }
+    }
+  }>,
+): Article {
+  const categoryObjects: Category[] | undefined =
+    (a as any).articleCategories
+      ? (a as any).articleCategories
+          .map((ac: any) => ac.category)
+          .filter(Boolean)
+          .map((c: any) => serializeCategory(c))
+      : undefined
+  const tagObjects: Tag[] | undefined =
+    (a as any).articleTags
+      ? (a as any).articleTags
+          .map((at: any) => at.tag)
+          .filter(Boolean)
+          .map((t: any) => serializeTag(t))
+      : undefined
+
   return {
     id: a.id,
     title: a.title,
@@ -140,6 +171,46 @@ export function serializeArticle(a: Prisma.ArticleGetPayload<Record<string, neve
     ogImageArticle: a.ogImageArticle ?? null,
     robotsIndex: a.robotsIndex,
     robotsFollow: a.robotsFollow,
+    categoryObjects,
+    tagObjects,
+  }
+}
+
+/** Serialize a Category row. `articleCount` is only populated when the row
+ *  was loaded with a `_count` relation; otherwise it's undefined. */
+export function serializeCategory(
+  c: Prisma.CategoryGetPayload<{
+    include?: { _count?: { select: { articles: true } } }
+  }>,
+): Category {
+  return {
+    id: c.id,
+    name: c.name,
+    slug: c.slug,
+    description: c.description,
+    color: c.color,
+    parentId: c.parentId,
+    order: c.order,
+    articleCount: (c as any)._count?.articles,
+    createdAt: toISO(c.createdAt),
+    updatedAt: toISO(c.updatedAt),
+  }
+}
+
+/** Serialize a Tag row. Same `_count` convention as serializeCategory. */
+export function serializeTag(
+  t: Prisma.TagGetPayload<{
+    include?: { _count?: { select: { articles: true } } }
+  }>,
+): Tag {
+  return {
+    id: t.id,
+    name: t.name,
+    slug: t.slug,
+    description: t.description,
+    articleCount: (t as any)._count?.articles,
+    createdAt: toISO(t.createdAt),
+    updatedAt: toISO(t.updatedAt),
   }
 }
 

@@ -65,8 +65,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let playerPages: MetadataRoute.Sitemap = []
   let teamPages: MetadataRoute.Sitemap = []
   let seriesPages: MetadataRoute.Sitemap = []
+  let categoryPages: MetadataRoute.Sitemap = []
+  let tagPages: MetadataRoute.Sitemap = []
   try {
-    const [articles, matches, players, teams, series] = await Promise.all([
+    const [articles, matches, players, teams, series, categories, tags] = await Promise.all([
       db.article.findMany({
         where: { published: true, robotsIndex: true },
         select: { id: true, slug: true, updatedAt: true },
@@ -89,6 +91,30 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       db.series.findMany({
         select: { id: true, updatedAt: true },
         take: 100,
+      }),
+      // All categories — indexable archive pages.
+      db.category.findMany({
+        select: { slug: true, updatedAt: true },
+        orderBy: [{ order: "asc" }, { name: "asc" }],
+      }),
+      // Only tags with at least 1 published article — avoids indexing
+      // empty tag archives (which would be thin-content pages). The filter
+      // goes through the ArticleTag join: tag.articles (ArticleTag[]) →
+      // .some → .article (the Article relation on ArticleTag).
+      db.tag.findMany({
+        where: {
+          articles: {
+            some: {
+              article: {
+                published: true,
+                publishedAt: { lte: new Date() },
+              },
+            },
+          },
+        },
+        select: { slug: true, updatedAt: true },
+        orderBy: { name: "asc" },
+        take: 500,
       }),
     ])
     articlePages = articles
@@ -123,6 +149,21 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly" as const,
       priority: 0.7,
     }))
+    // Category archives — indexable listing pages, change weekly.
+    categoryPages = categories.map((c) => ({
+      url: `${baseUrl}/news/category/${c.slug}`,
+      lastModified: c.updatedAt,
+      changeFrequency: "weekly" as const,
+      priority: 0.6,
+    }))
+    // Tag archives — only tags with articles (filtered above). Lower
+    // priority than categories since tag pages tend to be more overlapping.
+    tagPages = tags.map((t) => ({
+      url: `${baseUrl}/news/tag/${t.slug}`,
+      lastModified: t.updatedAt,
+      changeFrequency: "weekly" as const,
+      priority: 0.5,
+    }))
   } catch {
     // DB unavailable (build-time / no volume) — return static pages only.
   }
@@ -130,6 +171,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   return [
     ...staticPages,
     ...articlePages,
+    ...categoryPages,
+    ...tagPages,
     ...matchPages,
     ...playerPages,
     ...teamPages,

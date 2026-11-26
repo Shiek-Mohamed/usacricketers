@@ -1,23 +1,40 @@
 :8080 {
-	@transform_port_query {
-		query XTransformPort=*
-	}
+        @transform_port_query {
+                query XTransformPort=*
+        }
 
-	handle @transform_port_query {
-		reverse_proxy localhost:{query.XTransformPort} {
-			header_up Host {host}
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-			header_up X-Real-IP {remote_host}
-		}
-	}
+        handle @transform_port_query {
+                reverse_proxy localhost:{query.XTransformPort} {
+                        header_up Host {host}
+                        header_up X-Forwarded-For {remote_host}
+                        header_up X-Forwarded-Proto {scheme}
+                        header_up X-Real-IP {remote_host}
+                }
+        }
 
-	handle {
-		reverse_proxy localhost:3000 {
-			header_up Host {host}
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-			header_up X-Real-IP {remote_host}
-		}
-	}
+        # Legacy upload images live on the old shared host (209.74.80.127) at
+        # https://www.usacricketers.com/uploads/*. Article imageUrl fields are
+        # absolute URLs to that domain. After the DNS cutover (usacricketers.com
+        # → Fly), those URLs hit this app — without this proxy they'd 404 and
+        # every article image would break. Proxy to the old host BY IP (not
+        # domain) so there's no loop after cutover; pin SNI + Host so the old
+        # host's vhost + cert match. Safe before AND after cutover.
+        handle /uploads/* {
+                reverse_proxy https://209.74.80.127 {
+                        header_up Host www.usacricketers.com
+                        transport http {
+                                tls
+                                tls_server_name www.usacricketers.com
+                        }
+                }
+        }
+
+        handle {
+                reverse_proxy localhost:3000 {
+                        header_up Host {host}
+                        header_up X-Forwarded-For {remote_host}
+                        header_up X-Forwarded-Proto {scheme}
+                        header_up X-Real-IP {remote_host}
+                }
+        }
 }

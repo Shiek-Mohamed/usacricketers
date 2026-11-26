@@ -44,6 +44,12 @@ bun scripts/migrate-taxonomy.ts 2>&1 || echo "⚠️ taxonomy migration failed (
 echo "📦 Backfilling author entities..."
 bun scripts/migrate-authors.ts 2>&1 || echo "⚠️ author migration failed (exit $?) — continuing"
 
+# Ensure the site-admin account exists with credentials from the ADMIN_EMAIL +
+# ADMIN_PASSWORD Fly secrets. Idempotent (upsert by email) + non-fatal. If the
+# secrets are unset, this no-ops. Keeps admin credentials out of the image.
+echo "📦 Ensuring admin account..."
+bun scripts/ensure-admin.ts 2>&1 || echo "⚠️ ensure-admin failed (exit $?) — continuing"
+
 # Start the score-service in the background (port 3003)
 echo "🏏 Starting score-service on port 3003..."
 cd /app/mini-services/score-service

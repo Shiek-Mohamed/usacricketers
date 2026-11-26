@@ -139,6 +139,39 @@ model ArticleTag {
   @@index([tagId])
 }
 
+/// A custom standalone page (e.g. /about, /privacy, /advertise) created by
+/// admins via the CMS — no code changes required. Each page has its own SEO
+/// fields (title, description, OG image, robots directives) + is rendered
+/// server-side at /[slug] with full metadata + JSON-LD.
+///
+/// `showInNav` controls whether the page appears in the site header
+/// navigation; `navOrder` controls the sort order within the nav.
+model Page {
+  id           String   @id @default(cuid())
+  title        String
+  slug         String   @unique
+  content      String   @default("") // Markdown body
+  excerpt      String   @default("") // Short summary for nav/preview
+  // SEO overrides (same pattern as Article)
+  seoTitle       String?
+  seoDescription String?
+  focusKeyword   String?
+  canonicalUrl   String?
+  ogImageUrl     String?
+  robotsIndex    Boolean  @default(true)
+  robotsFollow   Boolean  @default(true)
+  // Navigation + status
+  showInNav    Boolean  @default(false)
+  navOrder     Int      @default(100)
+  published    Boolean  @default(true)
+  publishedAt  DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([published, showInNav, navOrder])
+  @@index([published, publishedAt])
+}
+
 /// Site-wide key/value store — used by the SEO Studio for global SEO settings:
 /// defaultOgImage, siteTitleTemplate, twitterHandle, organizationJsonLd,
 /// robotsTxtRaw, googleSiteVerification, bingSiteVerification, etc. The value

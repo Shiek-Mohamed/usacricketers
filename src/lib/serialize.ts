@@ -1,5 +1,5 @@
 import { parseBattingStats, parseBowlingStats, parseCategories, parsePowerPlayOvers, parseScorecard } from "./types"
-import type { Article, Author, Banner, Category, Gallery, LeagueAdmin, Match, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Tag, Team, Video } from "./types"
+import type { Article, Author, Banner, Category, Gallery, LeagueAdmin, Match, Page, PhotoItem, Player, Redirect, Scorer, Series, SidebarBlock, SiteAdmin, Tag, Team, Video } from "./types"
 import type { Prisma } from "@prisma/client"
 
 /** Safely convert a Prisma DateTime field to ISO string. PostgreSQL (via
@@ -241,6 +241,32 @@ export function serializeAuthor(
     articleCount: (a as any)._count?.articles,
     createdAt: toISO(a.createdAt),
     updatedAt: toISO(a.updatedAt),
+  }
+}
+
+/** Serialize a custom Page row. */
+export function serializePage(
+  p: Prisma.PageGetPayload<Record<string, never>>,
+): Page {
+  return {
+    id: p.id,
+    title: p.title,
+    slug: p.slug,
+    content: p.content,
+    excerpt: p.excerpt,
+    seoTitle: p.seoTitle,
+    seoDescription: p.seoDescription,
+    focusKeyword: p.focusKeyword,
+    canonicalUrl: p.canonicalUrl,
+    ogImageUrl: p.ogImageUrl,
+    robotsIndex: p.robotsIndex,
+    robotsFollow: p.robotsFollow,
+    showInNav: p.showInNav,
+    navOrder: p.navOrder,
+    published: p.published,
+    publishedAt: toISO(p.publishedAt),
+    createdAt: toISO(p.createdAt),
+    updatedAt: toISO(p.updatedAt),
   }
 }
 

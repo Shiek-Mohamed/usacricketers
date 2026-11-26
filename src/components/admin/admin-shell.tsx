@@ -49,6 +49,7 @@ const navItems: { label: string; view: ViewKey; icon: React.ElementType }[] = [
   { label: "League Admins", view: "admin-league-admins", icon: Trophy },
   { label: "Feedback", view: "admin-feedback", icon: MessageSquare },
   { label: "SEO Studio", view: "admin-seo", icon: Search },
+  { label: "Pages", view: "admin-pages", icon: FileText },
   { label: "Sidebar", view: "admin-sidebar", icon: PanelRight },
   { label: "Import", view: "admin-import", icon: DownloadCloud },
   { label: "Import League", view: "admin-import-league", icon: Upload },
@@ -60,7 +61,7 @@ const navItems: { label: string; view: ViewKey; icon: React.ElementType }[] = [
 /** Grouped sidebar layout — 3 sections for less visual noise on long lists. */
 const navGroups: { title: string; views: Set<ViewKey> }[] = [
   { title: "Cricket", views: new Set<ViewKey>(["admin-matches", "live-scorer", "admin-players", "admin-teams", "admin-series"]) },
-  { title: "Content", views: new Set<ViewKey>(["admin-articles", "admin-galleries", "admin-videos", "admin-banners", "admin-sidebar", "admin-import", "admin-import-league"]) },
+  { title: "Content", views: new Set<ViewKey>(["admin-articles", "admin-pages", "admin-galleries", "admin-videos", "admin-banners", "admin-sidebar", "admin-import", "admin-import-league"]) },
   { title: "System", views: new Set<ViewKey>(["admin-scorers", "admin-league-admins", "admin-feedback", "admin-seo"]) },
 ]
 

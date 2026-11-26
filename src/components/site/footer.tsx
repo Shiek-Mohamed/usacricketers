@@ -1,7 +1,8 @@
 "use client"
 
 import { useAppStore } from "@/lib/store"
-import { Trophy, Users, CalendarDays, Newspaper, BarChart3, Activity, Mic, Images, Play, MessageSquare } from "lucide-react"
+import { usePages } from "@/lib/use-data"
+import { Trophy, Users, CalendarDays, Newspaper, BarChart3, Activity, Mic, Images, Play, MessageSquare, FileText } from "lucide-react"
 import type { ViewKey } from "@/lib/types"
 import { NewsletterSignup } from "@/components/site/newsletter-signup"
 
@@ -53,6 +54,9 @@ const iconForView: Record<string, React.ElementType> = {
 
 export function Footer() {
   const navigate = useAppStore((s) => s.navigate)
+  // CMS-managed nav pages — rendered as a fourth footer column ("More")
+  // with plain <a> links (SSR routes). Hidden when none are flagged.
+  const { data: navPages } = usePages({ nav: true })
 
   return (
     <footer className="mt-auto bg-gradient-to-b from-[#1e2a5e] to-[#171f48] text-white">
@@ -105,6 +109,27 @@ export function Footer() {
               </ul>
             </div>
           ))}
+          {/* CMS-managed pages — fourth column, only when any exist. */}
+          {navPages && navPages.length > 0 && (
+            <div>
+              <h3 className="mb-3 text-[13px] font-bold uppercase tracking-wider text-white/90">
+                More
+              </h3>
+              <ul className="space-y-2">
+                {navPages.map((p) => (
+                  <li key={p.id}>
+                    <a
+                      href={`/${p.slug}`}
+                      className="inline-flex items-center gap-1.5 text-[13px] text-white/70 transition-colors duration-200 hover:text-amber-300"
+                    >
+                      <FileText className="h-3 w-3 transition-colors duration-200" />
+                      {p.title}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
         <div className="mt-8 flex flex-col items-center justify-between gap-2 border-t border-white/10 pt-5 sm:flex-row">
           <p className="text-[11px] text-white/60">

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react"
 import { useAppStore } from "@/lib/store"
 import { useTheme } from "next-themes"
 import { useNotifications } from "@/lib/use-notifications"
+import { usePages } from "@/lib/use-data"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -38,6 +39,7 @@ import {
   RotateCw,
   Bell,
   BellRing,
+  FileText,
 } from "lucide-react"
 import type { ViewKey } from "@/lib/types"
 
@@ -100,6 +102,10 @@ export function Header() {
   const enterScorerMode = useAppStore((s) => s.enterScorerMode)
   const enterScorerLanding = useAppStore((s) => s.enterScorerLanding)
   const view = useAppStore((s) => s.view)
+  // CMS-managed custom pages flagged showInNav — rendered as a "More"
+  // dropdown (desktop) + flat links (mobile). These are SSR routes
+  // (/[slug]) so they use plain <a> links, not SPA navigate().
+  const { data: navPages } = usePages({ nav: true })
   const [open, setOpen] = useState(false)
   const { theme, setTheme } = useTheme()
   const { enabled: notifEnabled, requestPermission: enableNotifs, disable: disableNotifs } = useNotifications()
@@ -248,6 +254,22 @@ export function Header() {
                 </button>
               ))}
               <div className="my-2 h-px bg-border" />
+              {/* CMS-managed nav pages — plain <a> links (SSR routes). */}
+              {navPages && navPages.length > 0 && (
+                <>
+                  {navPages.map((p) => (
+                    <a
+                      key={p.id}
+                      href={`/${p.slug}`}
+                      onClick={() => setOpen(false)}
+                      className="flex items-center gap-2 px-3 py-2 text-left text-sm rounded-md hover:bg-muted text-foreground/80"
+                    >
+                      <FileText className="h-4 w-4" /> {p.title}
+                    </a>
+                  ))}
+                  <div className="my-2 h-px bg-border" />
+                </>
+              )}
               <button
                 onClick={onScoreNav}
                 className="flex items-center gap-2 px-3 py-2 text-left text-sm rounded-md transition-colors hover:bg-muted text-emerald-600 dark:text-emerald-400 font-semibold"
@@ -369,6 +391,33 @@ export function Header() {
               </div>
             )
           })}
+          {/* CMS-managed nav pages — "More" dropdown with plain <a> links
+              (these are SSR routes, not SPA views). Only rendered when at
+              least one page has showInNav enabled. */}
+          {navPages && navPages.length > 0 && (
+            <div className="group relative">
+              <button
+                className="flex items-center gap-1 px-3 py-1.5 text-sm font-medium rounded-md transition-colors duration-150 hover:bg-white/10"
+              >
+                More
+                <ChevronDown className="h-3 w-3 opacity-60 transition-transform group-hover:rotate-180" />
+              </button>
+              <div className="invisible absolute left-0 top-full z-50 pt-1 opacity-0 transition-all duration-150 group-hover:visible group-hover:opacity-100">
+                <div className="w-48 rounded-lg border border-white/10 bg-[#1e2a5e] py-1 shadow-xl shadow-black/30">
+                  {navPages.map((p) => (
+                    <a
+                      key={p.id}
+                      href={`/${p.slug}`}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-white/80 transition-colors hover:bg-white/10"
+                    >
+                      <FileText className="h-4 w-4" />
+                      {p.title}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </nav>
 
         <div className="ml-auto flex items-center gap-1 sm:gap-2">

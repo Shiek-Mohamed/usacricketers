@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { api } from "./api"
-import type { Article, Author, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
+import type { Article, Author, Banner, Category, Gallery, Match, Page, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
 
 interface FetchState<T> {
   data: T | null
@@ -124,3 +124,10 @@ export const useAuthors = (params?: { withCounts?: boolean; q?: string; limit?: 
     params?.q,
     params?.limit,
   ])
+/** List custom pages. Pass `all=true` for drafts (admin); `nav=true` for
+ *  nav-only published pages (used by the site Header). */
+export const usePages = (params?: { nav?: boolean; all?: boolean }) =>
+  useFetch<Page[]>(() => api.pages.list(params), [params?.nav, params?.all])
+/** Get a single custom page by ID (admin editor). */
+export const usePage = (id: string | null) =>
+  useFetch<Page>(() => (id ? api.pages.get(id) : Promise.reject()), [id])

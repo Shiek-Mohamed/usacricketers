@@ -68,8 +68,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let categoryPages: MetadataRoute.Sitemap = []
   let tagPages: MetadataRoute.Sitemap = []
   let authorPages: MetadataRoute.Sitemap = []
+  let customPages: MetadataRoute.Sitemap = []
   try {
-    const [articles, matches, players, teams, series, categories, tags, authors] = await Promise.all([
+    const [articles, matches, players, teams, series, categories, tags, authors, pages] = await Promise.all([
       db.article.findMany({
         where: { published: true, robotsIndex: true },
         select: { id: true, slug: true, updatedAt: true },
@@ -131,6 +132,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         orderBy: { name: "asc" },
         take: 200,
       }),
+      // Custom pages — published + indexable. Excluded from sitemap when
+      // robotsIndex is false (same as articles).
+      db.page.findMany({
+        where: { published: true, robotsIndex: true, publishedAt: { lte: new Date() } },
+        select: { slug: true, updatedAt: true },
+        orderBy: { navOrder: "asc" },
+      }),
     ])
     articlePages = articles
       .filter((a) => a.slug) // only include articles with a slug
@@ -187,6 +195,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly" as const,
       priority: 0.6,
     }))
+    // Custom pages — standalone CMS pages at /{slug}. Higher priority (0.7)
+    // than tag archives since they're typically important evergreen content
+    // (about, privacy, contact, etc.).
+    customPages = pages.map((p) => ({
+      url: `${baseUrl}/${p.slug}`,
+      lastModified: p.updatedAt,
+      changeFrequency: "monthly" as const,
+      priority: 0.7,
+    }))
   } catch {
     // DB unavailable (build-time / no volume) — return static pages only.
   }
@@ -197,6 +214,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...categoryPages,
     ...tagPages,
     ...authorPages,
+    ...customPages,
     ...matchPages,
     ...playerPages,
     ...teamPages,

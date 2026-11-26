@@ -47,6 +47,8 @@ import { AdminScorerView } from "@/components/admin/views/admin-scorers-view"
 import { AdminLeagueAdminsView } from "@/components/admin/views/admin-league-admins-view"
 import { AdminFeedbackView } from "@/components/admin/views/admin-feedback-view"
 import { AdminSeoView } from "@/components/admin/views/admin-seo-view"
+import { AdminPagesView } from "@/components/admin/views/admin-pages-view"
+import { AdminPageEditView } from "@/components/admin/views/admin-page-edit-view"
 import { AdminLoginView } from "@/components/site/views/admin-login-view"
 import { AdminTopBar } from "@/components/admin/admin-top-bar"
 import { AdminResetPasswordView } from "@/components/site/views/admin-reset-password-view"
@@ -215,6 +217,10 @@ export default function Home() {
         return <AdminFeedbackView />
       case "admin-seo":
         return <AdminSeoView />
+      case "admin-pages":
+        return <AdminPagesView />
+      case "admin-page-edit":
+        return <AdminPageEditView />
       // Scorer add-on
       case "live-scorer":
         return <LiveScorerView />

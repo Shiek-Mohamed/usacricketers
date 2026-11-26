@@ -1,10 +1,16 @@
 import { notFound } from "next/navigation"
+import type { Metadata } from "next"
+import { db } from "@/lib/db"
+import { serializePage } from "@/lib/serialize"
+import { effectiveTitle, effectiveDescription, effectiveImage } from "@/lib/seo"
 import { getLeagueHomepageData } from "@/lib/league-data"
 import { LeagueHomepage } from "@/components/league/league-homepage"
+import { CustomPageView } from "@/components/site/views/custom-page-view"
+import type { Page } from "@/lib/types"
 
-// Reserved slugs that should NOT be treated as league lookups.
-// These either match existing routes (Next.js handles those first) or
-// are system paths that should 404 rather than render a league page.
+// Reserved slugs that should NOT be treated as league lookups OR custom
+// pages. These match existing routes (Next.js handles those first) or are
+// system paths that should 404.
 const RESERVED_SLUGS = new Set([
   "api",
   "admin",
@@ -15,22 +21,67 @@ const RESERVED_SLUGS = new Set([
   "robots",
   "favicon",
   "score",
+  "news",
+  "authors",
+  "matches",
+  "players",
+  "teams",
 ])
 
 export const dynamic = "force-dynamic"
+
+/** Look up a custom Page by slug. Returns the serialized Page or null. */
+async function fetchCustomPage(slug: string): Promise<Page | null> {
+  try {
+    const p = await db.page.findUnique({
+      where: { slug },
+    })
+    if (!p || !p.published || p.publishedAt > new Date()) return null
+    return serializePage(p)
+  } catch {
+    return null
+  }
+}
 
 export async function generateMetadata({
   params,
 }: {
   params: Promise<{ slug: string }>
-}) {
+}): Promise<Metadata> {
   const { slug } = await params
   if (RESERVED_SLUGS.has(slug)) return {}
-  // Wrap in try/catch — the Series table has a known Prisma 6.x DateTime
-  // bug (integer timestamps) that makes findUnique throw instead of
-  // returning null. A throw here would trigger the error boundary instead
-  // of the 404 page. Catching → returning empty metadata lets the page
-  // component call notFound() properly.
+
+  // Step 1: check for a custom Page.
+  const page = await fetchCustomPage(slug)
+  if (page) {
+    const title = effectiveTitle(page)
+    const description = effectiveDescription(page)
+    const image = effectiveImage(page)
+    return {
+      title: `${title} — usacricketers`,
+      description,
+      openGraph: {
+        title,
+        description,
+        type: "website",
+        url: `/${slug}`,
+        images: image ? [{ url: image }] : [],
+      },
+      alternates: { canonical: page.canonicalUrl || `/${slug}` },
+      twitter: {
+        card: image ? "summary_large_image" : "summary",
+        title,
+        description,
+        images: image ? [image] : [],
+      },
+      robots: {
+        index: page.robotsIndex,
+        follow: page.robotsFollow,
+      },
+    }
+  }
+
+  // Step 2: fall through to the league lookup.
   let data: Awaited<ReturnType<typeof getLeagueHomepageData>> = null
   try {
     data = await getLeagueHomepageData(slug)
@@ -47,18 +98,13 @@ export async function generateMetadata({
 /**
  * Root-level catch-all route: /<slug>
  *
- * Looks up a Series (league) by its URL slug. If found, renders the League
- * Public Page. If not found (or reserved), returns 404.
+ * Resolution order:
+ *   1. Custom Page (from the Page table) — /about, /privacy, /advertise, etc.
+ *   2. League (Series) lookup — CricClubs-style /LeagueName URLs
+ *   3. 404
  *
- * This matches the CricClubs URL pattern (cricclubs.com/LeagueName)
- * rather than a prefixed path (/league/LeagueName).
- *
- * Backwards compat: /league/<slug> still works (redirects here).
- *
- * NOTE: The data fetch is wrapped in try/catch because the Series table
- * has a known Prisma 6.x DateTime bug (integer timestamps instead of ISO
- * strings) that makes findUnique throw. Without the catch, a non-existent
- * slug would trigger the error boundary (500) instead of the 404 page.
+ * Reserved slugs (api, admin, uploads, news, authors, etc.) skip both
+ * lookups and return 404 — they're handled by their own route handlers.
  */
 export default async function RootSlugPage({
   params,
@@ -67,13 +113,17 @@ export default async function RootSlugPage({
 }) {
   const { slug } = await params
 
-  // Reserved system paths → 404 (don't treat as league slugs)
   if (RESERVED_SLUGS.has(slug)) {
     notFound()
   }
 
-  // Catch Prisma errors → notFound() so the branded 404 page renders
-  // instead of the error boundary.
+  // Step 1: custom Page lookup.
+  const page = await fetchCustomPage(slug)
+  if (page) {
+    return <CustomPageView page={page} />
+  }
+
+  // Step 2: league lookup (existing behavior).
   let data: Awaited<ReturnType<typeof getLeagueHomepageData>> = null
   try {
     data = await getLeagueHomepageData(slug)

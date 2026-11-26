@@ -169,6 +169,32 @@ export interface Author {
   updatedAt: string
 }
 
+/** A custom standalone page (e.g. /about, /privacy, /advertise) created by
+ *  admins via the CMS. Rendered server-side at /[slug] with full SEO
+ *  metadata + JSON-LD. */
+export interface Page {
+  id: string
+  title: string
+  slug: string
+  content: string
+  excerpt: string
+  // SEO overrides
+  seoTitle: string | null
+  seoDescription: string | null
+  focusKeyword: string | null
+  canonicalUrl: string | null
+  ogImageUrl: string | null
+  robotsIndex: boolean
+  robotsFollow: boolean
+  // Navigation + status
+  showInNav: boolean
+  navOrder: number
+  published: boolean
+  publishedAt: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface Team {
   id: string
   name: string
@@ -332,6 +358,8 @@ export type ViewKey =
   | "league-admin-officials"
   | "admin-import-league"
   | "admin-seo"
+  | "admin-pages"
+  | "admin-page-edit"
 
 export interface NavState {
   view: ViewKey

@@ -1,6 +1,6 @@
 "use client"
 
-import type { Article, Author, Banner, Category, Gallery, Match, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
+import type { Article, Author, Banner, Category, Gallery, Match, Page, PaginatedArticles, Player, Redirect, SeoAnalysisResult, SeoAuditSummary, SeoAuditRow, SeoSettings, Series, SidebarBlock, Tag, Team, Video } from "./types"
 
 async function jsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) throw new Error(`Request failed: ${res.status}`)
@@ -362,5 +362,23 @@ export const api = {
     update: (id: string, data: Partial<Author>) =>
       putJSON<Author>(`/api/authors/${id}`, data),
     remove: (id: string) => delJSON(`/api/authors/${id}`),
+  },
+  // ─── Custom Pages ─────────────────────────────────────────────────────
+  pages: {
+    /** List pages. Pass `nav=true` for nav-only (published + showInNav);
+     *  `all=true` to include drafts (admin-only). */
+    list: (params?: { nav?: boolean; all?: boolean }) => {
+      const qs = new URLSearchParams()
+      if (params?.nav) qs.set("nav", "true")
+      if (params?.all) qs.set("all", "true")
+      const q = qs.toString()
+      return fetch(`/api/pages${q ? `?${q}` : ""}`).then(jsonOrThrow<Page[]>)
+    },
+    get: (id: string) => fetch(`/api/pages/${id}`).then(jsonOrThrow<Page>),
+    create: (data: Partial<Page> & { title: string }) =>
+      postJSON<Page>("/api/pages", data),
+    update: (id: string, data: Partial<Page>) =>
+      putJSON<Page>(`/api/pages/${id}`, data),
+    remove: (id: string) => delJSON(`/api/pages/${id}`),
   },
 }

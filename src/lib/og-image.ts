@@ -106,7 +106,7 @@ function buildOverlaySvg(opts: {
   const titleTexts = titleLines
     .map((line, i) => {
       const y = firstLineY + i * lineheight
-      return `      <text x="60" y="${y}" font-family="Arial, Helvetica, sans-serif" font-size="48" font-weight="bold" fill="white">${escapeXml(line)}</text>`
+      return `      <text x="60" y="${y}" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="48" font-weight="bold" fill="white">${escapeXml(line)}</text>`
     })
     .join("\n")
 
@@ -116,7 +116,7 @@ function buildOverlaySvg(opts: {
   const badgeY = 50
   const badgeText = catLabel
     ? `    <rect x="${badgeX}" y="${badgeY}" width="${badgeWidth}" height="44" rx="22" fill="${catColor}" opacity="0.92"/>
-    <text x="${badgeX + badgeWidth / 2}" y="${badgeY + 28}" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="600" fill="white" text-anchor="middle">${escapeXml(catLabel)}</text>`
+    <text x="${badgeX + badgeWidth / 2}" y="${badgeY + 28}" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="18" font-weight="600" fill="white" text-anchor="middle">${escapeXml(catLabel)}</text>`
     : ""
 
   return `<svg width="${OG_WIDTH}" height="${OG_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
@@ -142,7 +142,7 @@ function buildOverlaySvg(opts: {
   <rect x="0" y="0" width="6" height="${OG_HEIGHT}" fill="${BRAND_COLOR}" opacity="0.9"/>
 
   <!-- Site name (top-left) -->
-  <text x="60" y="82" font-family="Arial, Helvetica, sans-serif" font-size="30" font-weight="bold" fill="${BRAND_COLOR}">${BRAND_NAME}</text>
+  <text x="60" y="82" font-family="Liberation Sans, Arial, Helvetica, sans-serif" font-size="30" font-weight="bold" fill="${BRAND_COLOR}">${BRAND_NAME}</text>
 
   <!-- Category badge (top-right) -->
 ${badgeText}

@@ -61,7 +61,11 @@ WORKDIR /app
 # mishandles DateTime serialization (Inconsistent column data errors).
 # Without Caddy, the score-service (port 3003) is unreachable from the public
 # URL — live scoring doesn't work.
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates curl && \
+# fonts-liberation: required by sharp's librsvg to render text in the SVG
+# overlay composited onto OG social cards. node:22-slim ships NO fonts, so
+# without this every <text> glyph renders as a hollow "tofu" box and the
+# generated card is unreadable. Liberation Sans is metric-compatible with Arial.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates curl fonts-liberation fonts-liberation2 && \
     curl -sL "https://github.com/caddyserver/caddy/releases/download/v2.8.4/caddy_2.8.4_linux_amd64.tar.gz" | tar -xz -C /usr/bin caddy && \
     rm -rf /var/lib/apt/lists/*
 RUN npm install -g bun

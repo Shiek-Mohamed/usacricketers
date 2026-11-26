@@ -33,7 +33,7 @@ export async function GET(
     return new NextResponse("Not found", { status: 404 })
   }
 
-  const filePath = path.join(process.cwd(), "public", "og", slug)
+  const filePath = path.join(process.cwd(), "db", "og", slug)
   if (!fs.existsSync(filePath)) {
     return new NextResponse("Not found", { status: 404 })
   }

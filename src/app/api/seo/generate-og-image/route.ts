@@ -93,11 +93,14 @@ export async function POST(req: NextRequest) {
     slug = slugify(title)
   }
 
-  // Generate the image — saves to public/og/{slug}.png. NOTE: must NOT use
-  // public/uploads/ — the Caddy gateway proxies /uploads/* to the legacy host
-  // (article images live there), so a generated card saved under /uploads/
-  // would be proxied away and 404. /og/ is served directly by Next.js.
-  const outputPath = path.join(process.cwd(), "public", "og", `${slug}.png`)
+  // Generate the image — saves to db/og/{slug}.png (the persistent Fly volume
+  // mount at /app/db in production). Must NOT use public/uploads/ — the Caddy
+  // gateway proxies /uploads/* to the legacy host. Must NOT use public/og/ —
+  // Next.js standalone only serves build-time public files, and the ephemeral
+  // container filesystem is wiped on every redeploy. db/og/ persists across
+  // deploys AND is served by the /og/[slug] route handler (which reads from
+  // disk at request time).
+  const outputPath = path.join(process.cwd(), "db", "og", `${slug}.png`)
   try {
     const result = await generateOgImage({
       title,

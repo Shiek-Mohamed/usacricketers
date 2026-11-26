@@ -93,8 +93,11 @@ export async function POST(req: NextRequest) {
     slug = slugify(title)
   }
 
-  // Generate the image — saves to public/uploads/og-{slug}.png.
-  const outputPath = path.join(process.cwd(), "public", "uploads", `og-${slug}.png`)
+  // Generate the image — saves to public/og/{slug}.png. NOTE: must NOT use
+  // public/uploads/ — the Caddy gateway proxies /uploads/* to the legacy host
+  // (article images live there), so a generated card saved under /uploads/
+  // would be proxied away and 404. /og/ is served directly by Next.js.
+  const outputPath = path.join(process.cwd(), "public", "og", `${slug}.png`)
   try {
     const result = await generateOgImage({
       title,
@@ -117,6 +120,7 @@ export async function POST(req: NextRequest) {
       url: result.url,
       prompt: result.prompt,
       articleId: articleId || undefined,
+      fallback: result.fallback || false,
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)

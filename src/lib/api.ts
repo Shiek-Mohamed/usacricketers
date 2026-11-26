@@ -277,7 +277,7 @@ export const api = {
       category?: string
       focusKeyword?: string
     }) =>
-      postJSON<{ url: string; prompt: string; articleId?: string }>(
+      postJSON<{ url: string; prompt: string; articleId?: string; fallback?: boolean }>(
         "/api/seo/generate-og-image",
         body,
       ),

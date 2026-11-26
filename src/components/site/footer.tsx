@@ -133,8 +133,7 @@ export function Footer() {
         </div>
         <div className="mt-8 flex flex-col items-center justify-between gap-2 border-t border-white/10 pt-5 sm:flex-row">
           <p className="text-[11px] text-white/60">
-            © {new Date().getFullYear()} USACricketers CMS Demo. Built with Next.js 16.
-            Data is illustrative.
+            © {new Date().getFullYear()} USACricketers. All rights reserved.
           </p>
           <p className="text-[11px] text-white/60">
             Made with ♥ for cricket lovers

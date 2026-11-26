@@ -197,65 +197,106 @@ function buildBackgroundPrompt(opts: {
   return styleParts.join(", ")
 }
 
+/** Build a branded gradient background SVG (1344×768) — used as a fallback
+ *  when the AI image API is unreachable (e.g. on Fly.io production, where the
+ *  Z.ai internal API endpoint resolves to private IPs that can't be routed).
+ *
+ *  Produces a professional navy gradient with a subtle amber radial glow + a
+ *  faint stadium-light arc — visually distinct from a flat fill, so the
+ *  branded card still looks polished without an AI background. */
+function buildGradientBackgroundSvg(category?: string): string {
+  const catColor = (category && CATEGORY_COLORS[category]) || "#1e2a5e"
+  return `<svg width="${OG_WIDTH}" height="${OG_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e2a5e"/>
+      <stop offset="55%" stop-color="#171f48"/>
+      <stop offset="100%" stop-color="#0d1228"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="78%" cy="22%" r="55%">
+      <stop offset="0%" stop-color="${BRAND_COLOR}" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="${BRAND_COLOR}" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="${BRAND_COLOR}" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="catGlow" cx="20%" cy="85%" r="50%">
+      <stop offset="0%" stop-color="${catColor}" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="${catColor}" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#bg)"/>
+  <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#glow)"/>
+  <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#catGlow)"/>
+  <!-- Faint stadium-light arc (decorative, top-right) -->
+  <circle cx="${OG_WIDTH - 120}" cy="80" r="320" fill="none" stroke="#ffffff" stroke-opacity="0.04" stroke-width="2"/>
+  <circle cx="${OG_WIDTH - 120}" cy="80" r="260" fill="none" stroke="#ffffff" stroke-opacity="0.03" stroke-width="2"/>
+</svg>`
+}
+
 /** Generate a complete OG image — AI background + SVG text overlay composited
  *  via sharp. Saves the final PNG to `outputPath` and returns the public URL.
  *
- *  Steps:
- *    1. Call zai.images.generations.create() for the background (1344×768)
- *    2. Decode the base64 response to a Buffer
- *    3. Build the SVG text overlay (title + branding)
- *    4. Composite the SVG on top of the background via sharp
- *    5. Save the final PNG
- *
- *  Throws on any failure (the API route catches + returns a 500). */
+ *  Tries the AI image API first for a rich photographic background. If the API
+ *  is unreachable (network/DNS — common on Fly.io where the Z.ai endpoint
+ *  resolves to private IPs), falls back to a branded gradient background so the
+ *  feature ALWAYS produces a valid, professional social card. The `fallback`
+ *  flag in the result indicates which path was used. */
 export async function generateOgImage(opts: {
   title: string
   slug: string
   category?: string
   focusKeyword?: string
   outputPath: string
-}): Promise<{ url: string; prompt: string }> {
+}): Promise<{ url: string; prompt: string; fallback?: boolean }> {
   const { title, slug, category, focusKeyword, outputPath } = opts
 
-  // 1. Generate the background via the AI SDK.
+  // 1. Try the AI background via the Z.ai SDK.
   const prompt = buildBackgroundPrompt({ title, category, focusKeyword })
-  const zai = await ZAI.create()
-  const response = await zai.images.generations.create({
-    prompt,
-    size: "1344x768",
-  })
-
-  if (!response.data || !response.data[0] || !response.data[0].base64) {
-    throw new Error("Image generation API returned no image data")
+  let bgBuffer: Buffer | null = null
+  let usedFallback = false
+  try {
+    const zai = await ZAI.create()
+    const response = await zai.images.generations.create({
+      prompt,
+      size: "1344x768",
+    })
+    if (response.data && response.data[0] && response.data[0].base64) {
+      bgBuffer = Buffer.from(response.data[0].base64, "base64")
+    }
+  } catch (e) {
+    // AI API unreachable / errored — fall back to a branded gradient below.
+    console.warn("[og-image] AI background failed, using gradient fallback:", e instanceof Error ? e.message : e)
+    usedFallback = true
   }
 
-  const bgBuffer = Buffer.from(response.data[0].base64, "base64")
-
-  // 2. Build the SVG overlay.
+  // 2. Build the SVG overlay (title + branding) — used in both paths.
   const svg = buildOverlaySvg({ title, category })
 
-  // 3. Composite the SVG on top of the background via sharp.
-  //    Ensure the output directory exists.
+  // 3. Ensure the output directory exists.
   const dir = path.dirname(outputPath)
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true })
   }
 
-  await sharp(bgBuffer)
-    .resize(OG_WIDTH, OG_HEIGHT, { fit: "cover" })
-    .composite([
-      {
-        input: Buffer.from(svg),
-        top: 0,
-        left: 0,
-      },
-    ])
-    .png()
-    .toFile(outputPath)
+  // 4. Composite. If we have an AI background, resize + overlay. Otherwise,
+  //    render the gradient background SVG + the text overlay together.
+  if (bgBuffer) {
+    await sharp(bgBuffer)
+      .resize(OG_WIDTH, OG_HEIGHT, { fit: "cover" })
+      .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
+      .png()
+      .toFile(outputPath)
+  } else {
+    const bgSvg = buildGradientBackgroundSvg(category)
+    await sharp(Buffer.from(bgSvg))
+      .resize(OG_WIDTH, OG_HEIGHT)
+      .composite([{ input: Buffer.from(svg), top: 0, left: 0 }])
+      .png()
+      .toFile(outputPath)
+  }
 
   // The public URL — assumes outputPath is inside /public/.
   // We derive the URL by stripping the /public prefix.
   const publicUrl = outputPath.replace(/^.*\/public/, "")
 
-  return { url: publicUrl, prompt }
+  return { url: publicUrl, prompt, fallback: usedFallback }
 }

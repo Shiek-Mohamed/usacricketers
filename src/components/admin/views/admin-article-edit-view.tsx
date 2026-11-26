@@ -244,7 +244,7 @@ export function AdminArticleEditView() {
   // ─── OG image generation ────────────────────────────────────────────────
   // Calls the AI image generator + sharp text composite to produce a branded
   // 1344×768 social share card. The generated image is saved to
-  // /uploads/og-{slug}.png and the form's ogImageUrl field is updated.
+  // /og/{slug}.png and the form's ogImageUrl field is updated.
   async function handleGenerateOg() {
     if (!form.title.trim()) {
       toast.error("Add a title first — it's rendered on the social card")
@@ -263,8 +263,8 @@ export function AdminArticleEditView() {
         articleId: (!isCreate && id) ? id : undefined,
       })
       setForm((f) => ({ ...f, ogImageUrl: result.url }))
-      toast.success("Social card generated", {
-        description: "Saved to /uploads/og-" + slug + ".png",
+      toast.success(result.fallback ? "Social card generated (gradient)" : "Social card generated", {
+        description: "Saved to /og/" + slug + ".png",
       })
     } catch (e) {
       toast.error("Failed to generate social card", { description: String(e) })

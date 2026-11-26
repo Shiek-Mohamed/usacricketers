@@ -324,7 +324,7 @@ export function AdminPageEditView() {
                   onChange={(e) =>
                     setForm((f) => ({ ...f, ogImageUrl: e.target.value }))
                   }
-                  placeholder="/uploads/og-about.png"
+                  placeholder="/og/about.png"
                 />
               </div>
 

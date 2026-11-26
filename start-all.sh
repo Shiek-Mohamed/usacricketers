@@ -33,6 +33,17 @@ node /app/ensure-schema.js 2>&1 || echo "⚠️ ensure-schema failed — continu
 echo "📦 Running data migration (SQLite → PostgreSQL)..."
 node migrate-to-postgres.js 2>&1 || echo "⚠️ migration script failed — app will start with current data"
 
+# Backfill taxonomy entities (Category/Tag/ArticleCategory/ArticleTag) from the
+# legacy Article.category (JSON-array) + Article.tags (CSV) columns. Idempotent
+# (upserts + skip-if-exists) — safe on every boot. Non-fatal.
+echo "📦 Backfilling taxonomy entities (categories + tags)..."
+bun scripts/migrate-taxonomy.ts 2>&1 || echo "⚠️ taxonomy migration failed (exit $?) — continuing"
+
+# Backfill Author entities + Article.authorId FK from the legacy Article.author
+# string column. Idempotent (only touches articles with authorId=null). Non-fatal.
+echo "📦 Backfilling author entities..."
+bun scripts/migrate-authors.ts 2>&1 || echo "⚠️ author migration failed (exit $?) — continuing"
+
 # Start the score-service in the background (port 3003)
 echo "🏏 Starting score-service on port 3003..."
 cd /app/mini-services/score-service

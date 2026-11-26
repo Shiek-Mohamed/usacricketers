@@ -294,9 +294,12 @@ export async function generateOgImage(opts: {
       .toFile(outputPath)
   }
 
-  // The public URL — assumes outputPath is inside /public/.
-  // We derive the URL by stripping the /public prefix.
-  const publicUrl = outputPath.replace(/^.*\/public/, "")
+  // The public URL — the /og/[slug] route handler serves the file from
+  // db/og/{slug} on disk. Construct the URL directly from the slug (don't
+  // string-manipulate the filesystem path — the storage location has moved
+  // between public/ and db/ over time and the path no longer contains
+  // "/public").
+  const publicUrl = `/og/${slug}.png`
 
   return { url: publicUrl, prompt, fallback: usedFallback }
 }

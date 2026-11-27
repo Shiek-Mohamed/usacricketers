@@ -5,6 +5,7 @@ import { cacheWrap, cacheDelPrefix } from "@/lib/cache"
 import { rateLimit } from "@/lib/rate-limit"
 import { requireSiteAdmin } from "@/lib/scorer-auth"
 import { slugify } from "@/lib/taxonomy"
+import { ci } from "@/lib/search"
 import type { Prisma } from "@prisma/client"
 
 /**
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
   const cacheKey = `tags:list:q=${q ?? ""}:c=${withCounts ? 1 : 0}:l=${limit}:m=${minCount}`
   const tags = await cacheWrap(cacheKey, async () => {
     const where: Prisma.TagWhereInput = {}
-    if (q) where.name = { contains: q }
+    if (q) where.name = ci(q)
     if (!withCounts) {
       return db.tag.findMany({
         where,

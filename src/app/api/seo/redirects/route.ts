@@ -3,6 +3,7 @@ import { db } from "@/lib/db"
 import { serializeRedirect } from "@/lib/serialize"
 import { requireSiteAdmin } from "@/lib/scorer-auth"
 import { cacheDelPrefix } from "@/lib/cache"
+import { ci } from "@/lib/search"
 import type { Prisma } from "@prisma/client"
 
 /**
@@ -23,9 +24,9 @@ export async function GET(req: NextRequest) {
   const where: Prisma.RedirectWhereInput = {}
   if (q) {
     where.OR = [
-      { fromPath: { contains: q } },
-      { toUrl: { contains: q } },
-      { note: { contains: q } },
+      { fromPath: ci(q) },
+      { toUrl: ci(q) },
+      { note: ci(q) },
     ]
   }
   if (status === "301" || status === "302") {

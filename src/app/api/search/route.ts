@@ -2,10 +2,14 @@ import { NextRequest, NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { serializeArticle, serializeTeam, serializeSeries, serializeVideo, serializeMatch } from "@/lib/serialize"
 import { rateLimit } from "@/lib/rate-limit"
+import { ci } from "@/lib/search"
 
 /** GET /api/search?q=... — searches articles, players, teams, series, matches, videos.
- *  SQLite's LIKE is case-insensitive for ASCII by default — no `mode: "insensitive"`
- *  needed. Returns 10 results per entity type + a 30s CDN cache for repeated queries. */
+ *  Returns 10 results per entity type + a 30s CDN cache for repeated queries.
+ *
+ *  Case-insensitive on BOTH providers via the `ci()` helper (see @/lib/search):
+ *  Postgres uses `mode: "insensitive"` (ILIKE); SQLite's LIKE is already CI. */
+
 export async function GET(req: NextRequest) {
   const limited = rateLimit(req, { limit: 30, windowMs: 60_000 })
   if (limited) return limited
@@ -20,11 +24,11 @@ export async function GET(req: NextRequest) {
       where: {
         published: true,
         OR: [
-          { title: { contains: q } },
-          { excerpt: { contains: q } },
-          { tags: { contains: q } },
-          { content: { contains: q } }, // search full article body too
-          { author: { contains: q } },
+          { title: ci(q) },
+          { excerpt: ci(q) },
+          { tags: ci(q) },
+          { content: ci(q) }, // search full article body too
+          { author: ci(q) },
         ],
       },
       take: 10,
@@ -33,8 +37,8 @@ export async function GET(req: NextRequest) {
     db.player.findMany({
       where: {
         OR: [
-          { name: { contains: q } },
-          { role: { contains: q } },
+          { name: ci(q) },
+          { role: ci(q) },
         ],
       },
       take: 10,
@@ -43,9 +47,9 @@ export async function GET(req: NextRequest) {
     db.team.findMany({
       where: {
         OR: [
-          { name: { contains: q } },
-          { shortName: { contains: q } },
-          { country: { contains: q } },
+          { name: ci(q) },
+          { shortName: ci(q) },
+          { country: ci(q) },
         ],
       },
       take: 10,
@@ -53,8 +57,8 @@ export async function GET(req: NextRequest) {
     db.series.findMany({
       where: {
         OR: [
-          { name: { contains: q } },
-          { shortName: { contains: q } },
+          { name: ci(q) },
+          { shortName: ci(q) },
         ],
       },
       take: 10,
@@ -63,10 +67,10 @@ export async function GET(req: NextRequest) {
     db.match.findMany({
       where: {
         OR: [
-          { matchNo: { contains: q } },
-          { venue: { contains: q } },
-          { city: { contains: q } },
-          { result: { contains: q } },
+          { matchNo: ci(q) },
+          { venue: ci(q) },
+          { city: ci(q) },
+          { result: ci(q) },
         ],
       },
       take: 10,
@@ -77,8 +81,8 @@ export async function GET(req: NextRequest) {
       where: {
         published: true,
         OR: [
-          { title: { contains: q } },
-          { description: { contains: q } },
+          { title: ci(q) },
+          { description: ci(q) },
         ],
       },
       take: 10,

@@ -4,6 +4,7 @@ import { serializeArticle } from "@/lib/serialize"
 import { cacheWrap, cacheDelPrefix } from "@/lib/cache"
 import { rateLimit } from "@/lib/rate-limit"
 import { requireSiteAdmin } from "@/lib/scorer-auth"
+import { ci } from "@/lib/search"
 import {
   resolveCategoryIds,
   resolveTagIds,
@@ -81,8 +82,8 @@ export async function GET(req: NextRequest) {
         some: { category: { slug: catSlug } },
       }
     } else {
-      // Legacy display-name substring match.
-      where.category = { contains: category }
+      // Legacy display-name substring match (case-insensitive via ci()).
+      where.category = ci(category)
     }
   }
   if (featured) where.featured = true
@@ -93,15 +94,15 @@ export async function GET(req: NextRequest) {
         some: { tag: { slug: tagSlug } },
       }
     } else {
-      where.tags = { contains: tag }
+      where.tags = ci(tag)
     }
   }
   if (q) {
     where.OR = [
-      { title: { contains: q } },
-      { excerpt: { contains: q } },
-      { content: { contains: q } },
-      { tags: { contains: q } },
+      { title: ci(q) },
+      { excerpt: ci(q) },
+      { content: ci(q) },
+      { tags: ci(q) },
     ]
   }
 

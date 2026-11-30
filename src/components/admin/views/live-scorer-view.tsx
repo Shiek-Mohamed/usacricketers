@@ -19,9 +19,12 @@ import {
   enforceFollowOn,
   startSuperOver,
   BOWLER_CREDITED_WICKETS,
+  NOBALL_ALLOWED_DISMISSALS,
+  WIDE_ALLOWED_DISMISSALS,
   type LiveMatchState,
   type BallEvent,
   type WicketType,
+  type EmbeddedDismissal,
 } from "@/lib/scoring"
 import { ScorecardView } from "@/components/cricket/scorecard"
 import { AdminShell } from "@/components/admin/admin-shell"
@@ -235,6 +238,13 @@ export function LiveScorerView() {
   // byes=0, legByes=0 — so the scorer can confirm immediately for a bare
   // no-ball, matching the old single-click behaviour.
   const [noballOpen, setNoballOpen] = useState(false)
+  // Wide-dialog open state — the Wide button (and the Shift+W shortcut)
+  // opens a modal that lets the scorer add runs for a boundary wide (5
+  // wides) or a wide the batsmen ran on, on top of the plain +1 penalty.
+  // The common case (plain +1 wide) is the default so the scorer can
+  // confirm immediately. Dismissals OFF a wide (stumped/run-out) go
+  // through the WicketDialog's delivery-context instead.
+  const [wideOpen, setWideOpen] = useState(false)
   // Reset-confirmation dialog open state — Reset is destructive (clears all
   // scoring for the match), so it's gated behind an AlertDialog confirm.
   const [resetOpen, setResetOpen] = useState(false)
@@ -488,7 +498,7 @@ export function LiveScorerView() {
         const sk = e.key.toLowerCase()
         if (sk === "w") {
           e.preventDefault()
-          handleBall({ kind: "wide" })
+          setWideOpen(true)
         } else if (sk === "n") {
           e.preventDefault()
           setNoballOpen(true)
@@ -715,12 +725,18 @@ export function LiveScorerView() {
 
     // For wickets, pull the structured dismissal + out batsman name from the
     // BallEvent (source of truth — cleaner than reverse-engineering from
-    // state, where the out slot may already be cleared/refilled).
+    // state, where the out slot may already be cleared/refilled). Embedded
+    // dismissals on wide / no-ball deliveries are handled the same way.
     let dismissal: string | undefined
     let outBatsmanName: string | undefined
     if (event.kind === "wicket") {
       dismissal = event.dismissal
       const outB = inn.batsmen.find((b) => b.id === event.outBatsmanId)
+      outBatsmanName = outB?.name
+    } else if ((event.kind === "wide" || event.kind === "noball") && event.dismissal) {
+      const d = event.dismissal
+      dismissal = d.dismissal
+      const outB = inn.batsmen.find((b) => b.id === d.outBatsmanId)
       outBatsmanName = outB?.name
     }
 
@@ -1462,6 +1478,7 @@ export function LiveScorerView() {
                   onBall={handleBall}
                   disabled={!liveState}
                   onWicket={() => setWicketOpen(true)}
+                  onWide={() => setWideOpen(true)}
                   onNoBall={() => setNoballOpen(true)}
                 />
               )}
@@ -1598,11 +1615,51 @@ export function LiveScorerView() {
                     id: liveState.strikerId!,
                     name: currentInnings.batsmen.find((b) => b.id === liveState.strikerId)?.name ?? "Striker",
                   }}
+                  nonStriker={{
+                    id: liveState.nonStrikerId!,
+                    name: currentInnings.batsmen.find((b) => b.id === liveState.nonStrikerId)?.name ?? "Non-striker",
+                  }}
+                  bowler={{
+                    id: liveState.bowlerId!,
+                    name: currentInnings.bowlers.find((b) => b.id === liveState.bowlerId)?.name ?? "Bowler",
+                  }}
+                  fieldingPlayers={playersByTeam[currentInnings.bowlingTeamId] ?? []}
                   freeHit={currentInnings.freeHit}
                   limitedOvers={liveState.maxOvers > 0}
                   onConfirm={(ev) => {
                     handleBall(ev)
                     setNoballOpen(false)
+                  }}
+                />
+              )}
+
+              {/* Wide dialog — lets the scorer optionally add runs beyond
+                  the +1 penalty (boundary / running wides) AND record a
+                  dismissal occurring on the wide (stumped off a wide is the
+                  common case). The engine validates the dismissal against
+                  WIDE_ALLOWED_DISMISSALS — bowled/caught/lbw/hit-wicket off
+                  a wide are rejected (batsman survives). Emits the extended
+                  BallEvent { kind: "wide", runs?, dismissal? }. */}
+              {wideOpen && liveState && currentInnings && (
+                <WideDialog
+                  open={wideOpen}
+                  onOpenChange={setWideOpen}
+                  striker={{
+                    id: liveState.strikerId!,
+                    name: currentInnings.batsmen.find((b) => b.id === liveState.strikerId)?.name ?? "Striker",
+                  }}
+                  nonStriker={{
+                    id: liveState.nonStrikerId!,
+                    name: currentInnings.batsmen.find((b) => b.id === liveState.nonStrikerId)?.name ?? "Non-striker",
+                  }}
+                  bowler={{
+                    id: liveState.bowlerId!,
+                    name: currentInnings.bowlers.find((b) => b.id === liveState.bowlerId)?.name ?? "Bowler",
+                  }}
+                  fieldingPlayers={playersByTeam[currentInnings.bowlingTeamId] ?? []}
+                  onConfirm={(ev) => {
+                    handleBall(ev)
+                    setWideOpen(false)
                   }}
                 />
               )}
@@ -2345,11 +2402,17 @@ function ChangeButton({
 function BallPad({
   onBall,
   onWicket,
+  onWide,
   onNoBall,
   disabled,
 }: {
   onBall: (e: BallEvent) => void
   onWicket: () => void
+  /** Open the wide dialog — lets the scorer add runs for a boundary wide
+   *  (5 wides) or a wide the batsmen ran on, on top of the plain +1
+   *  penalty. The common case (plain wide) is the default in the dialog,
+   *  so the scorer can confirm immediately. */
+  onWide: () => void
   /** Open the no-ball dialog (lets the scorer optionally enter runs off the
    *  bat + byes/leg-byes). The common case (just +1 no-ball) is the default
    *  in the dialog, so the scorer can confirm immediately. */
@@ -2390,7 +2453,7 @@ function BallPad({
           variant="outline"
           className="h-14 gap-1 text-sm font-bold transition-transform active:scale-95 sm:h-10"
           disabled={disabled}
-          onClick={() => onBall({ kind: "wide" })}
+          onClick={onWide}
         >
           Wide
         </Button>
@@ -2440,6 +2503,11 @@ const WICKET_TYPE_OPTIONS: { value: WicketType; label: string; hint: string }[] 
   { value: "hitwkt", label: "Hit Wicket", hint: "hit wkt b Bowler" },
   { value: "retiredHurt", label: "Retired Hurt", hint: "not out — may return" },
   { value: "retiredOut", label: "Retired Out", hint: "out — no ball" },
+  // Rare, but they're the dismissals that ARE legal off a no-ball / wide
+  // (alongside run-out / stumped), so they must be pickable when the
+  // scorer records a dismissal on an extra delivery.
+  { value: "obstructing", label: "Obstructing the Field", hint: "obstructing" },
+  { value: "hitTwice", label: "Hit the Ball Twice", hint: "hit ball twice" },
 ]
 
 /** Build the dismissal summary string from the structured inputs (this is
@@ -2470,8 +2538,19 @@ function buildDismissalText(args: {
       return `retired hurt`
     case "retiredOut":
       return `retired out`
+    case "obstructing":
+      return `obstructing the field`
+    case "hitTwice":
+      return `hit the ball twice`
   }
 }
+
+/** Which delivery did the dismissal happen on? A legal ball (default), a
+ *  no-ball, or a wide. Drives the legality-filtered dismissal picker:
+ *  Law 18.3 (only run-out / obstructing / hit-twice / retired off a
+ *  no-ball) and Law 22.4 (stumped / run-out / obstructing / hit-twice /
+ *  retired off a wide). */
+type DeliveryContext = "legal" | "noball" | "wide"
 
 function WicketDialog({
   open,
@@ -2488,21 +2567,26 @@ function WicketDialog({
   striker: { id: string; name: string }
   nonStriker: { id: string; name: string }
   bowler: { id: string; name: string }
-  fieldingPlayers: { id: string; name: string; role?: string }[]
+  fieldingPlayers: { id: string; name: string; role?: string; isKeeper?: boolean; isCaptain?: boolean }[]
   /** True when the current ball is a free hit — bowler-credited dismissals
-   *  (bowled/caught/lbw/stumped/hit-wkt) will be REJECTED by the engine.
-   *  The dialog shows a hint banner so the admin knows to pick Run Out or
-   *  Retired Out instead. */
+   *  (bowled/caught/lbw/stumped/hit-wkt) will be REJECTED by the engine ON
+   *  THE FREE-HIT DELIVERY ITSELF. Only relevant for the legal-delivery
+   *  context; dismissals off a wide/no-ball are governed by the extra's
+   *  own legality set (the free hit hasn't been delivered yet). */
   freeHit?: boolean
-  onConfirm: (ev: {
-    kind: "wicket"
-    wicketType: WicketType
-    outBatsmanId: string
-    fielderIds: string[]
-    dismissal: string
-  }) => void
+  /** Emits the BallEvent for the dismissal: a standalone wicket (legal
+   *  delivery) or a wide / no-ball event with an embedded dismissal. */
+  onConfirm: (ev: BallEvent) => void
 }) {
+  // Delivery context — legal by default (the overwhelming majority of
+  // dismissals). The scorer switches to "no-ball"/"wide" only when the
+  // wicket actually happened on an extra.
+  const [deliveryContext, setDeliveryContext] = useState<DeliveryContext>("legal")
   const [wicketType, setWicketType] = useState<WicketType>("bowled")
+  // Additional runs on the wide (wide context only) — 0 = plain wide (+1),
+  // 4 = boundary wide (+5 total). Passed through to the engine which
+  // debits all of it to the bowler (Law 22.6).
+  const [wideExtraRuns, setWideExtraRuns] = useState<number>(0)
   const [outBatsmanId, setOutBatsmanId] = useState<string>(striker.id)
   const [fielderId, setFielderId] = useState<string>("")
   // Note: this component is conditionally rendered by the parent only when
@@ -2517,29 +2601,57 @@ function WicketDialog({
     return k?.id ?? ""
   }, [fieldingPlayers])
 
+  // Legality set for the chosen delivery context (null = legal delivery,
+  // every dismissal type stands).
+  const allowedSet =
+    deliveryContext === "noball"
+      ? NOBALL_ALLOWED_DISMISSALS
+      : deliveryContext === "wide"
+        ? WIDE_ALLOWED_DISMISSALS
+        : null
+
+  // Most common dismissal per context — used both as the auto-correct
+  // target when the stored selection isn't legal for the context and as a
+  // sensible starting point: a no-ball dismissal is almost always a run-out,
+  // a wide dismissal is almost always a stumping (keeper collects the wide
+  // and breaks the stumps).
+  const defaultForContext: WicketType =
+    deliveryContext === "noball"
+      ? "runout"
+      : deliveryContext === "wide"
+        ? "stumped"
+        : "bowled"
+
   // Derived state — avoid setState-in-effect by computing the effective
   // selections during render. The picker's `value` reads from these, so the
   // UI stays in sync without needing an effect to "correct" the user's
-  // last selection when the dismissal type changes.
+  // last selection when the dismissal type or the delivery context changes.
+  // • If the stored dismissal type isn't legal for the current context
+  //   (e.g. "bowled" after switching to "off a wide"), substitute the
+  //   context's default instead — the engine would reject it anyway.
   // • For any dismissal type other than run-out, the batsman out is always
   //   the striker (run-out can happen at the non-striker's end).
   // • For stumped with no fielder selected, auto-prefill the keeper.
+  const effectiveWicketType =
+    allowedSet && !allowedSet.has(wicketType) ? defaultForContext : wicketType
   const effectiveOutBatsmanId =
-    wicketType === "runout" ? outBatsmanId : striker.id
+    effectiveWicketType === "runout" ? outBatsmanId : striker.id
   const effectiveFielderId =
-    wicketType === "stumped" && !fielderId && keeperId ? keeperId : fielderId
+    effectiveWicketType === "stumped" && !fielderId && keeperId
+      ? keeperId
+      : fielderId
 
   const needsFielder =
-    wicketType === "caught" ||
-    wicketType === "stumped" ||
-    wicketType === "runout"
-  const showBatsmanSelect = wicketType === "runout"
+    effectiveWicketType === "caught" ||
+    effectiveWicketType === "stumped" ||
+    effectiveWicketType === "runout"
+  const showBatsmanSelect = effectiveWicketType === "runout"
 
   const fielderName = fieldingPlayers.find(
     (p) => p.id === effectiveFielderId
   )?.name
   const dismissal = buildDismissalText({
-    wicketType,
+    wicketType: effectiveWicketType,
     bowlerName: bowler.name,
     fielderName,
   })
@@ -2551,25 +2663,46 @@ function WicketDialog({
         ? nonStriker.name
         : "?"
 
-  // Free-hit-derived warning: when the current ball is a free hit AND the
-  // selected dismissal type is bowler-credited, the engine will REJECT the
-  // wicket (batsman survives). Show a warning so the admin knows.
-  // (`BOWLER_CREDITED_WICKETS` already excludes retiredOut / retiredHurt /
-  // runout, so the extra guard is belt-and-braces — kept for clarity.)
+  // Free-hit-derived warning: only meaningful for the LEGAL-delivery
+  // context — the free hit protects the batsman on the free-hit delivery
+  // itself, and a wide/no-ball is not that delivery (a pending free hit
+  // simply carries forward past extras). When the current ball is a free
+  // hit AND the selected dismissal type is bowler-credited, the engine
+  // will REJECT the wicket (batsman survives).
   const freeHitWillReject =
     !!freeHit &&
-    BOWLER_CREDITED_WICKETS.has(wicketType) &&
-    wicketType !== "retiredOut"
+    deliveryContext === "legal" &&
+    BOWLER_CREDITED_WICKETS.has(effectiveWicketType) &&
+    effectiveWicketType !== "retiredOut"
 
   function handleConfirm() {
-    onConfirm({
-      kind: "wicket",
-      wicketType,
+    const embedded = {
+      wicketType: effectiveWicketType,
       outBatsmanId: effectiveOutBatsmanId,
       fielderIds: effectiveFielderId ? [effectiveFielderId] : [],
       dismissal,
-    })
+    }
+    if (deliveryContext === "noball") {
+      // Runs off the bat / byes on a dismissal no-ball are vanishingly
+      // rare — the NoBallDialog covers the runs case; this path records
+      // the bare no-ball (+1) with the dismissal attached.
+      onConfirm({ kind: "noball", runsOffBat: 0, byes: 0, legByes: 0, dismissal: embedded })
+    } else if (deliveryContext === "wide") {
+      onConfirm({ kind: "wide", runs: wideExtraRuns, dismissal: embedded })
+    } else {
+      onConfirm({
+        kind: "wicket",
+        wicketType: effectiveWicketType,
+        outBatsmanId: effectiveOutBatsmanId,
+        fielderIds: effectiveFielderId ? [effectiveFielderId] : [],
+        dismissal,
+      })
+    }
   }
+
+  const dismissalOptions = allowedSet
+    ? WICKET_TYPE_OPTIONS.filter((opt) => allowedSet.has(opt.value))
+    : WICKET_TYPE_OPTIONS
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -2582,13 +2715,16 @@ function WicketDialog({
             Dismiss {outBatsmanName}
           </DialogTitle>
           <DialogDescription>
-            Pick the dismissal type. If caught, stumped or run out, choose the
-            fielder(s) involved. The dismissal text updates live in the preview.
+            Pick which delivery the dismissal happened on, then the dismissal
+            type (filtered by what the Laws allow off that delivery). If
+            caught, stumped or run out, choose the fielder(s) involved.
           </DialogDescription>
         </DialogHeader>
 
-        {/* Free-hit banner — appears when the current ball is a free hit. */}
-        {freeHit && (
+        {/* Free-hit banner — legal-delivery context only. Dismissals off a
+            wide/no-ball follow the extra's own legality rules; a pending
+            free hit carries forward past extras. */}
+        {freeHit && deliveryContext === "legal" && (
           <div className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-xs dark:bg-amber-950/40">
             <div className="flex items-center gap-1.5 font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-600" />
@@ -2606,15 +2742,85 @@ function WicketDialog({
         )}
 
         <div className="grid gap-3 py-2">
-          {/* Dismissal type */}
+          {/* Delivery context — legal ball / no-ball / wide */}
+          <div className="grid gap-1.5">
+            <Label>Dismissal happened on</Label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { value: "legal", label: "Legal ball" },
+                  { value: "noball", label: "No-ball" },
+                  { value: "wide", label: "Wide" },
+                ] as { value: DeliveryContext; label: string }[]
+              ).map((c) => (
+                <Button
+                  key={c.value}
+                  type="button"
+                  variant={deliveryContext === c.value ? "default" : "outline"}
+                  className="h-9 text-xs font-bold"
+                  onClick={() => setDeliveryContext(c.value)}
+                >
+                  {c.label}
+                </Button>
+              ))}
+            </div>
+            {deliveryContext === "noball" && (
+              <p className="text-xs text-muted-foreground">
+                Law 18.3: off a no-ball only a run-out (or obstructing /
+                hit-twice / retired) stands — bowled, caught, lbw, stumped and
+                hit-wicket are void and the batsman survives. The +1 penalty
+                and the free-hit trigger still stand.
+              </p>
+            )}
+            {deliveryContext === "wide" && (
+              <p className="text-xs text-muted-foreground">
+                Law 22.4: off a wide a stumping and run-out stand (plus
+                obstructing / hit-twice / retired) — bowled, caught, lbw and
+                hit-wicket are void. Add any extra runs below if the wide
+                went away.
+              </p>
+            )}
+          </div>
+
+          {/* Additional runs — wide context only (boundary wide = 4) */}
+          {deliveryContext === "wide" && (
+            <div className="grid gap-1.5">
+              <Label>
+                Extra runs on the wide{" "}
+                <span className="text-muted-foreground">(boundary wide = 4)</span>
+              </Label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {[0, 1, 2, 3, 4].map((r) => (
+                  <Button
+                    key={r}
+                    type="button"
+                    variant={wideExtraRuns === r ? "default" : "outline"}
+                    className="h-9 text-sm font-bold tabular-nums"
+                    onClick={() => setWideExtraRuns(r)}
+                  >
+                    {r === 0 ? "+1" : `+${r + 1}`}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Total conceded: {1 + wideExtraRuns} — all against the bowler.
+              </p>
+            </div>
+          )}
+
+          {/* Dismissal type — filtered by what the Laws allow off the
+              chosen delivery */}
           <div className="grid gap-1.5">
             <Label>Dismissal type</Label>
-            <Select value={wicketType} onValueChange={(v) => setWicketType(v as WicketType)}>
+            <Select
+              value={effectiveWicketType}
+              onValueChange={(v) => setWicketType(v as WicketType)}
+            >
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {WICKET_TYPE_OPTIONS.map((opt) => (
+                {dismissalOptions.map((opt) => (
                   <SelectItem key={opt.value} value={opt.value}>
                     <span className="font-medium">{opt.label}</span>
                     <span className="ml-2 text-[10px] text-muted-foreground">{opt.hint}</span>
@@ -2651,9 +2857,9 @@ function WicketDialog({
           {needsFielder && (
             <div className="grid gap-1.5">
               <Label>
-                {wicketType === "caught"
+                {effectiveWicketType === "caught"
                   ? "Catcher"
-                  : wicketType === "stumped"
+                  : effectiveWicketType === "stumped"
                     ? "Wicket-keeper"
                     : "Run-out fielder"}
               </Label>
@@ -2672,7 +2878,7 @@ function WicketDialog({
                   ))}
                 </SelectContent>
               </Select>
-              {wicketType === "stumped" && keeperId && !fielderId && (
+              {effectiveWicketType === "stumped" && keeperId && !fielderId && (
                 <p className="text-xs text-muted-foreground">
                   Wicket-keeper auto-prefilled (you can change it).
                 </p>
@@ -2688,6 +2894,11 @@ function WicketDialog({
             <div className="mt-1 font-mono text-sm">
               <span className="font-semibold">{outBatsmanName}</span>{" "}
               <span className="text-muted-foreground">{dismissal}</span>
+              {deliveryContext === "wide" && 1 + wideExtraRuns > 1 && (
+                <span className="ml-2 text-[10px] text-muted-foreground">
+                  (+{1 + wideExtraRuns} wides)
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -2717,6 +2928,9 @@ function NoBallDialog({
   open,
   onOpenChange,
   striker,
+  nonStriker,
+  bowler,
+  fieldingPlayers,
   freeHit,
   limitedOvers,
   onConfirm,
@@ -2724,6 +2938,9 @@ function NoBallDialog({
   open: boolean
   onOpenChange: (v: boolean) => void
   striker: { id: string; name: string }
+  nonStriker: { id: string; name: string }
+  bowler: { id: string; name: string }
+  fieldingPlayers: { id: string; name: string; role?: string; isKeeper?: boolean }[]
   /** True when the current ball is a free hit (rare — a no-ball during a
    *  free hit keeps the free hit pending). Just drives a banner hint. */
   freeHit?: boolean
@@ -2735,6 +2952,10 @@ function NoBallDialog({
     runsOffBat: number
     byes: number
     legByes: number
+    /** Optional dismissal occurring on this no-ball. Validated by the engine
+     *  against NOBALL_ALLOWED_DISMISSALS — bowled/caught/lbw/stumped/hit-wkt
+     *  off a no-ball → batsman survives (free hit still applies next ball). */
+    dismissal?: EmbeddedDismissal
   }) => void
 }) {
   // Runs off the bat — default 0 (the common case: just the +1 no-ball
@@ -2743,6 +2964,9 @@ function NoBallDialog({
   // Byes / leg-byes off the no-ball — rare. Default 0.
   const [byes, setByes] = useState<number>(0)
   const [legByes, setLegByes] = useState<number>(0)
+  // Optional dismissal on this no-ball (null = no dismissal). Lifted into the
+  // confirm payload by handleConfirm.
+  const [dismissal, setDismissal] = useState<EmbeddedDismissal | null>(null)
   // Note: this component is conditionally rendered by the parent only when
   // `noballOpen` is true, so it remounts fresh each time — useState initial
   // values act as the "reset on open".
@@ -2755,6 +2979,7 @@ function NoBallDialog({
       runsOffBat,
       byes,
       legByes,
+      dismissal: dismissal ?? undefined,
     })
   }
 
@@ -2895,6 +3120,20 @@ function NoBallDialog({
               {" "}= <span className="font-bold">{totalRuns}</span>
             </div>
           </div>
+
+          {/* Optional dismissal on this no-ball (run-out / obstructing / etc).
+              Bowled / caught / lbw / stumped / hit-wicket off a no-ball →
+              batsman survives (engine enforces; the picker only offers legal
+              types). The no-ball still triggers a free hit next ball. */}
+          <ExtraDismissalPicker
+            extraKind="noball"
+            striker={striker}
+            nonStriker={nonStriker}
+            bowler={bowler}
+            fieldingPlayers={fieldingPlayers}
+            value={dismissal}
+            onChange={setDismissal}
+          />
         </div>
 
         <DialogFooter>
@@ -2907,6 +3146,129 @@ function NoBallDialog({
           >
             <CircleDot className="h-4 w-4" />
             Confirm no ball ({totalRuns} run{totalRuns !== 1 ? "s" : ""})
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/* ---------- Wide dialog: total wide runs (boundary wides) ---------- */
+
+/** Additional runs beyond the +1 wide penalty — 0 = plain wide, 4 = boundary
+ *  wide (5 wides total). The engine debits ALL wide runs to the bowler
+ *  (Law 22.6) and rotates the strike when the additional runs are odd. */
+const WIDE_RUN_OPTIONS = [0, 1, 2, 3, 4] as const
+
+function WideDialog({
+  open,
+  onOpenChange,
+  freeHit,
+  onConfirm,
+}: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  /** True when a free hit is pending — a wide neither consumes nor resets
+   *  it; it simply carries forward to the next legal delivery. */
+  freeHit?: boolean
+  /** Emits the wide BallEvent. A dismissal ON the wide (stumped / run-out)
+   *  goes through the WicketDialog's "Wide" delivery context instead. */
+  onConfirm: (ev: { kind: "wide"; runs: number }) => void
+}) {
+  // Additional runs — default 0 (the common case: plain +1 wide).
+  const [extraRuns, setExtraRuns] = useState<number>(0)
+  // Note: conditionally rendered by the parent only when `wideOpen` is
+  // true, so it remounts fresh each time — useState initial values act as
+  // the "reset on open".
+
+  const totalRuns = 1 + extraRuns
+
+  function handleConfirm() {
+    onConfirm({ kind: "wide", runs: extraRuns })
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <span className="grid h-7 w-7 place-items-center rounded-md bg-sky-600 text-white">
+              <CircleDot className="h-4 w-4" />
+            </span>
+            Wide
+          </DialogTitle>
+          <DialogDescription>
+            A plain wide concedes +1 (against the bowler) and is re-bowled —
+            confirm straight through for the common case. If the batsmen ran
+            or the ball went away, add the extra runs: a boundary wide is +4
+            (5 wides total, all against the bowler).
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* Free-hit banner — a wide during a free hit keeps it pending. */}
+        {freeHit && (
+          <div className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-xs dark:bg-amber-950/40">
+            <div className="flex items-center gap-1.5 font-bold uppercase tracking-wide text-amber-800 dark:text-amber-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-600" />
+              Free hit in effect
+            </div>
+            <p className="mt-1 text-amber-700 dark:text-amber-400">
+              This wide was bowled during a free hit — the free hit carries
+              over to the next legal delivery.
+            </p>
+          </div>
+        )}
+
+        <div className="grid gap-3 py-2">
+          {/* Additional runs beyond the +1 penalty */}
+          <div className="grid gap-1.5">
+            <Label>
+              Extra runs off the wide{" "}
+              <span className="text-muted-foreground">(boundary wide = 4)</span>
+            </Label>
+            <div className="grid grid-cols-5 gap-1.5">
+              {WIDE_RUN_OPTIONS.map((r) => (
+                <Button
+                  key={r}
+                  type="button"
+                  variant={extraRuns === r ? "default" : "outline"}
+                  className="h-10 text-sm font-extrabold tabular-nums transition-transform active:scale-95"
+                  onClick={() => setExtraRuns(r)}
+                >
+                  {r === 0 ? "—" : `+${r}`}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {extraRuns === 0
+                ? "Plain wide — the batsmen didn't run."
+                : extraRuns === 4
+                  ? "Boundary wide — the ball went away for four."
+                  : `The batsmen completed ${extraRuns} run${extraRuns !== 1 ? "s" : ""} off the wide.`}
+            </p>
+          </div>
+
+          {/* Live total preview */}
+          <div className="rounded-md border bg-muted/40 p-3 text-sm">
+            <div className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+              Total runs on this ball
+            </div>
+            <div className="mt-1 font-mono text-sm">
+              Wide (+{totalRuns}) — all against the bowler
+            </div>
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            onClick={handleConfirm}
+            className="gap-1.5 bg-sky-600 text-white hover:bg-sky-700"
+          >
+            <CircleDot className="h-4 w-4" />
+            Confirm wide (+{totalRuns})
           </Button>
         </DialogFooter>
       </DialogContent>

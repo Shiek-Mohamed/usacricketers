@@ -157,11 +157,17 @@ export type WicketType =
   | "hitwkt"
   | "retiredHurt"
   | "retiredOut"
+  // Obstructing the field (now includes the old "handled the ball") and hit
+  // the ball twice — rare, but they're the dismissals that ARE legal off a
+  // no-ball / wide (alongside run-out), so they must exist in the union for
+  // the extra-delivery legality logic to reference.
+  | "obstructing"
+  | "hitTwice"
 
 /** Dismissal types that credit the bowler with a wicket (everything except
- *  run-out, retired-hurt, and retired-out). Exported so the UI + tests
- *  share the same source of truth for "does this dismissal credit the
- *  bowler?" */
+ *  run-out, retired-hurt, retired-out, obstructing-the-field, and hit-the-
+ *  ball-twice). Exported so the UI + tests share the same source of truth for
+ *  "does this dismissal credit the bowler?" */
 export const BOWLER_CREDITED_WICKETS: ReadonlySet<WicketType> = new Set([
   "bowled",
   "caught",
@@ -169,6 +175,46 @@ export const BOWLER_CREDITED_WICKETS: ReadonlySet<WicketType> = new Set([
   "stumped",
   "hitwkt",
 ])
+
+/** Dismissals that are LEGAL off a NO-BALL (MCC Law 18.3). Bowled, caught,
+ *  lbw, stumped, and hit-wicket are all NOT allowed off a no-ball — the
+ *  batsman survives. Only run-out, retired (hurt/out), obstructing the
+ *  field, and hit the ball twice stand. */
+export const NOBALL_ALLOWED_DISMISSALS: ReadonlySet<WicketType> = new Set([
+  "runout",
+  "retiredHurt",
+  "retiredOut",
+  "obstructing",
+  "hitTwice",
+])
+
+/** Dismissals that are LEGAL off a WIDE (MCC Law 22.4). Bowled, caught, lbw,
+ *  and hit-wicket are NOT allowed off a wide — but STUMPED IS (the most
+ *  common wide dismissal: keeper collects the wide, breaks the stumps with
+ *  the batsman out of the crease). Run-out, retired, obstructing, and hit-
+ *  the-ball-twice also stand. */
+export const WIDE_ALLOWED_DISMISSALS: ReadonlySet<WicketType> = new Set([
+  "runout",
+  "stumped",
+  "retiredHurt",
+  "retiredOut",
+  "obstructing",
+  "hitTwice",
+])
+
+/** A dismissal occurring on an extra delivery (wide or no-ball) — same
+ *  payload as a standalone wicket event. The engine validates `wicketType`
+ *  against NOBALL_ALLOWED_DISMISSALS / WIDE_ALLOWED_DISMISSALS; if illegal
+ *  for that extra, the batsman SURVIVES (logged, not marked out) and the
+ *  extra itself still stands. */
+export interface EmbeddedDismissal {
+  wicketType: WicketType
+  outBatsmanId: string
+  fielderIds?: string[]
+  /** Pre-built dismissal summary string, e.g. "st Jones b Khan" or "run out
+   *  (Smith)" — stored as-is in `batsmen[].dismissal`. */
+  dismissal: string
+}
 
 /** Dismissal types that DON'T count as a wicket for the team's tally or
  *  the batsman's dismissal — retired hurt means the batsman left the
@@ -179,7 +225,17 @@ export const NOT_OUT_DISMISSALS: ReadonlySet<WicketType> = new Set([
 
 export type BallEvent =
   | { kind: "run"; runs: number }
-  | { kind: "wide" }
+  | {
+      kind: "wide"
+      /** Additional runs beyond the +1 wide penalty — e.g. 4 for a wide that
+       *  runs to the boundary (total 5 wides), or N runs the batsmen
+       *  completed before the ball crossed. All credited as wides + against
+       *  the bowler; strike rotates if odd. Default 0 (plain +1 wide). */
+      runs?: number
+      /** Optional dismissal occurring on this wide (stumped / run-out /
+       *  obstructing / etc). Validated against WIDE_ALLOWED_DISMISSALS. */
+      dismissal?: EmbeddedDismissal
+    }
   | {
       kind: "noball"
       /** Runs scored off the bat on the no-ball (e.g. a four hit off a
@@ -193,6 +249,11 @@ export type BallEvent =
       byes?: number
       /** Leg-byes scored off the no-ball (rare). Same accounting as byes. */
       legByes?: number
+      /** Optional dismissal occurring on this no-ball (run-out / obstructing
+       *  / hit-twice / retired). Validated against NOBALL_ALLOWED_DISMISSALS.
+       *  Bowled / caught / lbw / stumped / hit-wicket off a no-ball → the
+       *  batsman survives (the free hit on the NEXT ball still applies). */
+      dismissal?: EmbeddedDismissal
     }
   | {
       kind: "wicket"
@@ -463,6 +524,84 @@ export function applyBall(state: LiveMatchState, event: BallEvent): LiveMatchSta
   let eventText = ""
   let eventKind: CommentaryEntry["kind"] = "run"
 
+  // Shared handler for a dismissal that occurs ON a wide or no-ball delivery
+  // (stumped off a wide, run-out off a no-ball, etc.). Validates the
+  // dismissal against the extra's legality set — if illegal (e.g. bowled off
+  // a no-ball), the batsman SURVIVES and only a commentary note is added.
+  // Ball-faced credit is NOT touched here: a no-ball already credited the
+  // striker with a ball faced (in the noball case above), and a wide counts
+  // as no ball faced — so this helper never increments balls for anyone.
+  // Mutates the closure locals: batsmen, wickets, fallOfWickets,
+  // partnerships, partnershipStartRuns/Balls, strikerId, nonStrikerId.
+  const processExtraDismissal = (
+    d: EmbeddedDismissal,
+    allowed: ReadonlySet<WicketType>,
+    extraLabel: "wide" | "no-ball",
+  ): { suffix: string; kind: CommentaryEntry["kind"] } => {
+    const outBatsman = batsmen.find((b) => b.id === d.outBatsmanId)
+    const isStrikerOut = d.outBatsmanId === strikerId
+    const isNonStrikerOut =
+      d.outBatsmanId === nonStrikerId && d.outBatsmanId !== strikerId
+    if (!outBatsman || (!isStrikerOut && !isNonStrikerOut)) {
+      return { suffix: "", kind: "info" }
+    }
+    if (!allowed.has(d.wicketType)) {
+      // Illegal dismissal off the extra — batsman survives. The extra itself
+      // (runs / extras / bowler figures) already stands.
+      return {
+        suffix: `${outBatsman.name} survives (${d.wicketType} not allowed off a ${extraLabel})`,
+        kind: "info",
+      }
+    }
+    if (d.wicketType === "retiredHurt") {
+      outBatsman.dismissal = d.dismissal
+      outBatsman.retiredHurt = true
+      if (isStrikerOut) strikerId = null
+      else nonStrikerId = null
+      return {
+        suffix: `RETIRED HURT — ${outBatsman.name} (may return)`,
+        kind: "info",
+      }
+    }
+    outBatsman.out = true
+    outBatsman.dismissal = d.dismissal
+    wickets += 1
+    if (BOWLER_CREDITED_WICKETS.has(d.wicketType)) {
+      bowler.wickets += 1
+      bowler.overWickets += 1
+    }
+    fallOfWickets = [
+      ...fallOfWickets,
+      {
+        wktNo: wickets,
+        score: runs,
+        over: oversString(balls),
+        batsman: outBatsman.name,
+      },
+    ]
+    const otherBatsman = batsmen.find(
+      (b) => b.id === (isStrikerOut ? nonStrikerId : strikerId),
+    )
+    partnerships = [
+      ...partnerships,
+      {
+        wicket: wickets,
+        runs: runs - partnershipStartRuns,
+        balls: balls - partnershipStartBalls,
+        batsman1: outBatsman.name,
+        batsman2: otherBatsman?.name ?? "?",
+      },
+    ]
+    partnershipStartRuns = runs
+    partnershipStartBalls = balls
+    if (isStrikerOut) strikerId = null
+    else nonStrikerId = null
+    return {
+      suffix: `WICKET! ${outBatsman.name} ${d.dismissal} (off a ${extraLabel})`,
+      kind: "wicket",
+    }
+  }
+
   switch (event.kind) {
     case "run": {
       const r = event.runs
@@ -500,14 +639,52 @@ export function applyBall(state: LiveMatchState, event: BallEvent): LiveMatchSta
       break
     }
     case "wide": {
-      runs += 1
-      bowler.runsConceded += 1
-      bowler.overRuns += 1
-      bowler.wides += 1
-      extrasWides += 1
+      // Cricket accounting for a wide (MCC Law 22):
+      //   • +1 wide penalty → extras (wides), against the bowler, breaks a
+      //     maiden. Counts towards the innings total. NOT a ball faced and
+      //     NOT one of the six legal balls (re-bowled).
+      //   • Additional runs (event.runs, e.g. 4 for a boundary wide = total 5
+      //     wides, or N runs the batsmen completed) → all credited as wides
+      //     + against the bowler. Strike rotates if the ADDITIONAL runs are
+      //     odd (the +1 penalty itself never rotates; a boundary wide, being
+      //     even, doesn't rotate either).
+      //   • Optional dismissal on the wide (event.dismissal) — validated
+      //     against WIDE_ALLOWED_DISMISSALS. Stumped + run-out + retired +
+      //     obstructing + hit-twice stand; bowled / caught / lbw / hit-wicket
+      //     are ILLEGAL off a wide → batsman survives (logged, not out).
+      //   • A wide counts as NO ball faced — an embedded dismissal adds no
+      //     balls-faced credit to anyone (stumped off a wide doesn't count
+      //     as a ball faced by the dismissed batsman).
+      //   • A wide neither triggers nor consumes a free hit; a pending free
+      //     hit carries forward to the next legal delivery.
+      const wideRuns = event.runs ?? 0
+      const totalWideRuns = 1 + wideRuns
+      runs += totalWideRuns
+      bowler.runsConceded += totalWideRuns
+      bowler.overRuns += totalWideRuns
+      bowler.wides += totalWideRuns
+      extrasWides += totalWideRuns
       isLegal = false
-      eventText = "Wide (+1)"
       eventKind = "extra"
+      const parts: string[] = [`Wide (+${totalWideRuns})`]
+      // Strike rotates only if the ADDITIONAL runs are odd.
+      if (wideRuns % 2 === 1) {
+        const tmp = strikerId
+        strikerId = nonStrikerId
+        nonStrikerId = tmp
+      }
+      // Embedded dismissal on the wide (stumped off a wide is the common
+      // case — keeper collects the wide, breaks the stumps).
+      if (event.dismissal) {
+        const res = processExtraDismissal(
+          event.dismissal,
+          WIDE_ALLOWED_DISMISSALS,
+          "wide",
+        )
+        if (res.suffix) parts.push(res.suffix)
+        eventKind = res.kind
+      }
+      eventText = parts.join(" · ")
       break
     }
     case "noball": {
@@ -581,7 +758,6 @@ export function applyBall(state: LiveMatchState, event: BallEvent): LiveMatchSta
       if (byes > 0) parts.push(`+${byes} bye${byes !== 1 ? "s" : ""}`)
       if (legByes > 0) parts.push(`+${legByes} leg bye${legByes !== 1 ? "s" : ""}`)
       if (limitedOvers) parts.push("FREE HIT next ball")
-      eventText = parts.join(" ")
       if (runsOffBat === 4) {
         eventKind = "boundary"
       } else if (runsOffBat === 6) {
@@ -590,12 +766,28 @@ export function applyBall(state: LiveMatchState, event: BallEvent): LiveMatchSta
         eventKind = "extra"
       }
       // Strike rotation — swap if (runsOffBat + byes + legByes) is odd.
-      // The +1 penalty itself doesn't rotate the strike.
+      // The +1 penalty itself doesn't rotate the strike. Done BEFORE the
+      // embedded dismissal so a slot-clear (strikerId = null) doesn't get
+      // swapped into the other end.
       if ((runsOffBat + byes + legByes) % 2 === 1) {
         const tmp = strikerId
         strikerId = nonStrikerId
         nonStrikerId = tmp
       }
+      // Embedded dismissal on the no-ball (run-out / obstructing / hit-twice
+      // / retired). Bowled / caught / lbw / stumped / hit-wicket off a
+      // no-ball → batsman survives (the no-ball still triggers a free hit
+      // on the next legal delivery).
+      if (event.dismissal) {
+        const res = processExtraDismissal(
+          event.dismissal,
+          NOBALL_ALLOWED_DISMISSALS,
+          "no-ball",
+        )
+        if (res.suffix) parts.push(res.suffix)
+        eventKind = res.kind
+      }
+      eventText = parts.join(" ")
       break
     }
     case "bye":

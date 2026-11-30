@@ -24,7 +24,6 @@ import {
   type LiveMatchState,
   type BallEvent,
   type WicketType,
-  type EmbeddedDismissal,
 } from "@/lib/scoring"
 import { ScorecardView } from "@/components/cricket/scorecard"
 import { AdminShell } from "@/components/admin/admin-shell"
@@ -1615,15 +1614,6 @@ export function LiveScorerView() {
                     id: liveState.strikerId!,
                     name: currentInnings.batsmen.find((b) => b.id === liveState.strikerId)?.name ?? "Striker",
                   }}
-                  nonStriker={{
-                    id: liveState.nonStrikerId!,
-                    name: currentInnings.batsmen.find((b) => b.id === liveState.nonStrikerId)?.name ?? "Non-striker",
-                  }}
-                  bowler={{
-                    id: liveState.bowlerId!,
-                    name: currentInnings.bowlers.find((b) => b.id === liveState.bowlerId)?.name ?? "Bowler",
-                  }}
-                  fieldingPlayers={playersByTeam[currentInnings.bowlingTeamId] ?? []}
                   freeHit={currentInnings.freeHit}
                   limitedOvers={liveState.maxOvers > 0}
                   onConfirm={(ev) => {
@@ -2928,9 +2918,6 @@ function NoBallDialog({
   open,
   onOpenChange,
   striker,
-  nonStriker,
-  bowler,
-  fieldingPlayers,
   freeHit,
   limitedOvers,
   onConfirm,
@@ -2938,9 +2925,6 @@ function NoBallDialog({
   open: boolean
   onOpenChange: (v: boolean) => void
   striker: { id: string; name: string }
-  nonStriker: { id: string; name: string }
-  bowler: { id: string; name: string }
-  fieldingPlayers: { id: string; name: string; role?: string; isKeeper?: boolean }[]
   /** True when the current ball is a free hit (rare — a no-ball during a
    *  free hit keeps the free hit pending). Just drives a banner hint. */
   freeHit?: boolean
@@ -2952,10 +2936,6 @@ function NoBallDialog({
     runsOffBat: number
     byes: number
     legByes: number
-    /** Optional dismissal occurring on this no-ball. Validated by the engine
-     *  against NOBALL_ALLOWED_DISMISSALS — bowled/caught/lbw/stumped/hit-wkt
-     *  off a no-ball → batsman survives (free hit still applies next ball). */
-    dismissal?: EmbeddedDismissal
   }) => void
 }) {
   // Runs off the bat — default 0 (the common case: just the +1 no-ball
@@ -2964,9 +2944,6 @@ function NoBallDialog({
   // Byes / leg-byes off the no-ball — rare. Default 0.
   const [byes, setByes] = useState<number>(0)
   const [legByes, setLegByes] = useState<number>(0)
-  // Optional dismissal on this no-ball (null = no dismissal). Lifted into the
-  // confirm payload by handleConfirm.
-  const [dismissal, setDismissal] = useState<EmbeddedDismissal | null>(null)
   // Note: this component is conditionally rendered by the parent only when
   // `noballOpen` is true, so it remounts fresh each time — useState initial
   // values act as the "reset on open".
@@ -2979,7 +2956,6 @@ function NoBallDialog({
       runsOffBat,
       byes,
       legByes,
-      dismissal: dismissal ?? undefined,
     })
   }
 
@@ -3120,20 +3096,6 @@ function NoBallDialog({
               {" "}= <span className="font-bold">{totalRuns}</span>
             </div>
           </div>
-
-          {/* Optional dismissal on this no-ball (run-out / obstructing / etc).
-              Bowled / caught / lbw / stumped / hit-wicket off a no-ball →
-              batsman survives (engine enforces; the picker only offers legal
-              types). The no-ball still triggers a free hit next ball. */}
-          <ExtraDismissalPicker
-            extraKind="noball"
-            striker={striker}
-            nonStriker={nonStriker}
-            bowler={bowler}
-            fieldingPlayers={fieldingPlayers}
-            value={dismissal}
-            onChange={setDismissal}
-          />
         </div>
 
         <DialogFooter>
